@@ -8,6 +8,7 @@ using Lf2ModKit.App.Abstractions;
 using Lf2ModKit.App.Modules.AtlasBuilder;
 using Lf2ModKit.App.Modules.AtlasRenumber;
 using Lf2ModKit.App.Modules.LegacyConverter;
+using Lf2ModKit.App.Modules.LegacySheetConverter;
 
 namespace Lf2ModKit.App;
 
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
         _modules.Add(new AtlasBuilderModule());
         _modules.Add(new AtlasRenumberModule());
         _modules.Add(new LegacyConverterModule());
+        _modules.Add(new LegacySheetConverterModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)
