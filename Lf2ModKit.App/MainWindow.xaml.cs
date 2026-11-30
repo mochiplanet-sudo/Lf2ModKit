@@ -2,6 +2,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using Lf2ModKit.App.Abstractions;
+using Lf2ModKit.App.Modules.AtlasBuilder;
 
 namespace Lf2ModKit.App;
 
@@ -15,7 +16,7 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         // 以後每寫好一個新模組，就在這裡註冊一行：
-        // _modules.Add(new AtlasBuilderModule());
+        _modules.Add(new AtlasBuilderModule());
         // _modules.Add(new SheetPaddingModule());
 
         ModuleList.ItemsSource = _modules;
