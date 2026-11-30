@@ -114,7 +114,8 @@
 
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
             <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                <TextBlock x:Name="TxtStatus" Text="請選擇或拖入圖片以進行即時尺寸檢查。" Foreground="#81C784"/>
+                <TextBlock x:Name="TxtStatus" Text="請貼上或開啟既有 .json 檔案。"
+                           Foreground="#81C784" TextWrapping="Wrap"/>
             </Border>
 
             <Border Background="#222226" CornerRadius="6" Padding="10" BorderBrush="#333337" BorderThickness="1">

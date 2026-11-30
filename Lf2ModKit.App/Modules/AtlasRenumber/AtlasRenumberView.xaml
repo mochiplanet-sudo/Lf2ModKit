@@ -86,6 +86,7 @@
                                  HorizontalContentAlignment="Center"
                                  b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Option_Changed"/>
+                        <Button Content="+" Width="24" Padding="0,2" Click="BtnRowsPlus_Click"/>
                     </StackPanel>
                 </WrapPanel>
 
@@ -148,7 +149,8 @@
         <!-- 下方狀態與 .txt 行 -->
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
             <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                <TextBlock x:Name="TxtStatus" Text="請貼上或開啟既有 .json 檔案。" Foreground="#81C784"/>
+                <TextBlock x:Name="TxtStatus" Text="請貼上或開啟既有 .json 檔案。"
+                           Foreground="#81C784" TextWrapping="Wrap"/>
             </Border>
 
             <Border Background="#222226" CornerRadius="6" Padding="10" BorderBrush="#333337" BorderThickness="1">
