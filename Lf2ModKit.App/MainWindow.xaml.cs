@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using Lf2ModKit.App.Abstractions;
 using Lf2ModKit.App.Modules.AtlasBuilder;
 using Lf2ModKit.App.Modules.AtlasRenumber;
+using Lf2ModKit.App.Modules.LegacyConverter;
 
 namespace Lf2ModKit.App;
 
@@ -29,8 +30,10 @@ public partial class MainWindow : Window
             DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int));
         };
 
+        // 建構子內註冊模組放這
         _modules.Add(new AtlasBuilderModule());
         _modules.Add(new AtlasRenumberModule());
+        _modules.Add(new LegacyConverterModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)

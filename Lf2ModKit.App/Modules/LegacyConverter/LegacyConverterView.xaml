@@ -1,0 +1,148 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.LegacyConverter.LegacyConverterView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             AllowDrop="True"
+             PreviewDragOver="UserControl_PreviewDragOver"
+             PreviewDrop="UserControl_PreviewDrop">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#222226" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                BorderBrush="#333337" BorderThickness="1">
+            <StackPanel>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="76"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="來源路徑：" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1" x:Name="TxtSourcePath" IsReadOnly="True" VerticalContentAlignment="Center"
+                             Padding="6,4" Text="（未指定檔案或資料夾，可將 .txt 或資料夾拖入視窗，或直接貼在下方左側欄）"/>
+                    <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0"
+                            Click="BtnOpenFile_Click"/>
+                    <Button Grid.Column="3" Content="開啟資料夾..." Margin="6,0,0,0"
+                            Click="BtnOpenFolder_Click"/>
+                </Grid>
+
+                <WrapPanel Margin="0,0,0,6">
+                    <CheckBox x:Name="ChkAutoScale" Content="套用 90/79 擴邊縮放" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,16,4"
+                              Checked="Option_Changed" Unchecked="Option_Changed"/>
+
+                    <CheckBox x:Name="ChkIncludeTodo" Content="輸出 TODO 註解" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,16,4"
+                              Checked="Option_Changed" Unchecked="Option_Changed"/>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="偏移 X,Y：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtOffset" Width="68" Padding="5,3" Text=""
+                                 ToolTip="留白代表自動計算，格式範例：5,2"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="畫布 W,H：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtCanvas" Width="72" Padding="5,3" Text=""
+                                 ToolTip="留白代表依 90/79 自動計算，格式範例：92,52"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="基準中心 X,Y：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtBaseCenter" Width="72" Padding="5,3" Text=""
+                                 ToolTip="未偏移前的標準 centerx,centery，留白則自動統計眾數"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="resized：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtResized" Width="46" Padding="5,3" Text=""
+                                 ToolTip="留白則縮放模式預設 3、原尺寸模式預設 1"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                </WrapPanel>
+
+                <TextBlock x:Name="TxtDetectSummary"
+                           Text="偵測資訊：等待輸入來源..."
+                           Foreground="#B0B0B6" FontSize="12" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="舊版來源內容 (.txt)" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Content="清空" Padding="10,3" Click="BtnClearSource_Click"/>
+                    </Grid>
+                    <TextBox x:Name="TxtSource" AcceptsReturn="True"
+                             FontFamily="Consolas" FontSize="12"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             TextChanged="TxtSource_TextChanged"/>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" x:Name="BtnTabPreview" Content="新版 LF2R 預覽" Padding="10,3"
+                                Click="BtnTabPreview_Click"/>
+                        <Button Grid.Column="1" x:Name="BtnTabRefs" Content="引用資源清單 (0)" Padding="10,3" Margin="6,0,0,0"
+                                Click="BtnTabRefs_Click"/>
+                        <Button Grid.Column="3" x:Name="BtnCopy" Content="複製結果" Padding="10,3" Margin="6,0,0,0"
+                                Click="BtnCopyOutput_Click"/>
+                        <Button Grid.Column="4" x:Name="BtnExport" Content="另存..." Padding="10,3" Margin="6,0,0,0"
+                                Click="BtnExport_Click"/>
+                    </Grid>
+
+                    <Grid>
+                        <TextBox x:Name="TxtOutput" IsReadOnly="True"
+                                 FontFamily="Consolas" FontSize="12"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                        <TextBox x:Name="TxtReferences" IsReadOnly="True" Visibility="Collapsed"
+                                 FontFamily="Consolas" FontSize="12"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
+                <TextBlock x:Name="TxtStatus"
+                           Text="就緒：可拖入 .txt 檔或資料夾，或直接貼上舊版內容進行即時轉換。"
+                           Foreground="#81C784" TextWrapping="Wrap"/>
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>
