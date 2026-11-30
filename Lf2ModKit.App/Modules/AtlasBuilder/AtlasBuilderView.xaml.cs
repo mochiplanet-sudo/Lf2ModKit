@@ -145,7 +145,7 @@ public partial class AtlasBuilderView : UserControl
             ch,
             cols,
             rows,
-            ChkSubtractOne.IsChecked == true
+            SubtractOnePixel: true
         );
         return true;
     }
@@ -155,10 +155,7 @@ public partial class AtlasBuilderView : UserControl
         GridOverlay.Children.Clear();
         if (_loadedImgWidth <= 0 || _loadedImgHeight <= 0) return;
 
-        int frameW = opt.SubtractOnePixel ? opt.CellWidth - 1 : opt.CellWidth;
-        int frameH = opt.SubtractOnePixel ? opt.CellHeight - 1 : opt.CellHeight;
-
-        double stroke = Math.Max(1.0, Math.Max(_loadedImgWidth, _loadedImgHeight) / 450.0);
+        double stroke = Math.Max(1.0, Math.Max(_loadedImgWidth, _loadedImgHeight) / 600.0);
         double fontSize = Math.Max(14.0, Math.Min(opt.CellWidth, opt.CellHeight) * 0.14);
 
         var lineBrush = isValid
@@ -170,32 +167,27 @@ public partial class AtlasBuilderView : UserControl
         {
             for (int c = 0; c < opt.Columns; c++)
             {
-                double x = c * opt.CellWidth;
-                double y = r * opt.CellHeight;
-
-                var rect = new Rectangle
+                var cellBox = new Border
                 {
-                    Width = frameW,
-                    Height = frameH,
-                    Stroke = lineBrush,
-                    StrokeThickness = stroke
+                    Width = opt.CellWidth,
+                    Height = opt.CellHeight,
+                    BorderBrush = lineBrush,
+                    BorderThickness = new Thickness(stroke),
+                    Child = new TextBlock
+                    {
+                        Text = idx.ToString(),
+                        FontSize = fontSize,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = lineBrush,
+                        Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+                        Padding = new Thickness(4, 1, 4, 1),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Top
+                    }
                 };
-                Canvas.SetLeft(rect, x);
-                Canvas.SetTop(rect, y);
-                GridOverlay.Children.Add(rect);
-
-                var label = new TextBlock
-                {
-                    Text = idx.ToString(),
-                    FontSize = fontSize,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = lineBrush,
-                    Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
-                    Padding = new Thickness(4, 1, 4, 1)
-                };
-                Canvas.SetLeft(label, x + stroke);
-                Canvas.SetTop(label, y + stroke);
-                GridOverlay.Children.Add(label);
+                Canvas.SetLeft(cellBox, c * opt.CellWidth);
+                Canvas.SetTop(cellBox, r * opt.CellHeight);
+                GridOverlay.Children.Add(cellBox);
 
                 idx++;
             }
@@ -205,12 +197,12 @@ public partial class AtlasBuilderView : UserControl
     private void SetStatus(bool isOk, string message)
     {
         StatusBanner.Background = isOk
-            ? new SolidColorBrush(Color.FromRgb(232, 245, 233))
-            : new SolidColorBrush(Color.FromRgb(255, 235, 238));
+            ? new SolidColorBrush(Color.FromRgb(27, 58, 36))
+            : new SolidColorBrush(Color.FromRgb(62, 26, 30));
 
         TxtStatus.Foreground = isOk
-            ? new SolidColorBrush(Color.FromRgb(27, 94, 32))
-            : new SolidColorBrush(Color.FromRgb(183, 28, 28));
+            ? new SolidColorBrush(Color.FromRgb(129, 199, 132))
+            : new SolidColorBrush(Color.FromRgb(255, 138, 128));
 
         TxtStatus.Text = message;
     }

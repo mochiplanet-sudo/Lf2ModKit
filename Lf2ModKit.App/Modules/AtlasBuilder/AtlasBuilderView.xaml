@@ -11,23 +11,20 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 上方參數列 -->
-        <Border Grid.Row="0" Background="White" CornerRadius="6" Padding="12" Margin="0,0,0,10"
-                BorderBrush="#DDDDDD" BorderThickness="1">
+        <Border Grid.Row="0" Background="#222226" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                BorderBrush="#333337" BorderThickness="1">
             <StackPanel>
-                <!-- 圖檔選擇 -->
                 <DockPanel Margin="0,0,0,8">
                     <TextBlock Text="圖檔路徑：" VerticalAlignment="Center" Width="76"/>
-                    <Button DockPanel.Dock="Right" Content="重新載入" Padding="10,4" Margin="6,0,0,0"
+                    <Button DockPanel.Dock="Right" Content="重新載入" Margin="6,0,0,0"
                             Click="BtnReload_Click"/>
-                    <Button DockPanel.Dock="Right" Content="選擇圖片..." Padding="10,4" Margin="6,0,0,0"
+                    <Button DockPanel.Dock="Right" Content="選擇圖片..." Margin="6,0,0,0"
                             Click="BtnBrowse_Click"/>
                     <TextBox x:Name="TxtImagePath" VerticalContentAlignment="Center" Padding="6,4"
                              TextChanged="Input_Changed"/>
                 </DockPanel>
 
-                <!-- 數值輸入 -->
-                <WrapPanel Margin="0,0,0,8">
+                <WrapPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="資料前綴：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtDataPrefix" Width="130" Padding="5,3" Text="mahoro-r"
@@ -59,14 +56,9 @@
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
                 </WrapPanel>
-
-                <CheckBox x:Name="ChkSubtractOne" IsChecked="True"
-                          Content="切格寬高減 1px（避開 1px 邊界，例如 270→269 / 810→809）"
-                          Checked="Input_Changed" Unchecked="Input_Changed"/>
             </StackPanel>
         </Border>
 
-        <!-- 中間預覽區 (左：圖片+格線；右：JSON 預覽) -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.3*"/>
@@ -74,16 +66,15 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- 格線即時預覽畫布 -->
-            <Border Grid.Column="0" Background="#2B2B2B" CornerRadius="6" Padding="8"
-                    BorderBrush="#DDDDDD" BorderThickness="1">
+            <Border Grid.Column="0" Background="#141414" CornerRadius="6" Padding="8"
+                    BorderBrush="#333337" BorderThickness="1">
                 <Grid>
                     <TextBlock x:Name="TxtDropHint"
                                Text="把 .png / .bmp 拖曳到這裡，或點上方「選擇圖片...」"
-                               Foreground="#AAAAAA" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                               Foreground="#888888" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     <Viewbox Stretch="Uniform">
                         <Grid x:Name="PreviewStage">
-                            <Image x:Name="PreviewImage" Stretch="None"
+                            <Image x:Name="PreviewImage" Stretch="Fill"
                                    RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                             <Canvas x:Name="GridOverlay" IsHitTestVisible="False"/>
                         </Grid>
@@ -91,38 +82,35 @@
                 </Grid>
             </Border>
 
-            <!-- JSON 即時預覽 -->
-            <Border Grid.Column="2" Background="White" CornerRadius="6" Padding="10"
-                    BorderBrush="#DDDDDD" BorderThickness="1">
+            <Border Grid.Column="2" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                         <TextBlock Text=".json 輸出預覽" FontWeight="Bold" VerticalAlignment="Center"/>
-                        <Button DockPanel.Dock="Right" Content="儲存 .json" Padding="10,4" Margin="6,0,0,0"
+                        <Button DockPanel.Dock="Right" Content="儲存 .json" Margin="6,0,0,0"
                                 Click="BtnSaveJson_Click"/>
-                        <Button DockPanel.Dock="Right" Content="複製 JSON" Padding="10,4"
+                        <Button DockPanel.Dock="Right" Content="複製 JSON"
                                 Click="BtnCopyJson_Click"/>
                     </DockPanel>
                     <TextBox x:Name="TxtOutputJson" IsReadOnly="True"
                              FontFamily="Consolas" FontSize="12"
-                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                             Background="#FAFAFA" BorderBrush="#E0E0E0"/>
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
                 </DockPanel>
             </Border>
         </Grid>
 
-        <!-- 下方狀態與 .txt 宣告行 -->
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
-            <Border x:Name="StatusBanner" Background="#E8F5E9" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                <TextBlock x:Name="TxtStatus" Text="請選擇或拖入圖片以進行即時尺寸檢查。" Foreground="#1B5E20"/>
+            <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
+                <TextBlock x:Name="TxtStatus" Text="請選擇或拖入圖片以進行即時尺寸檢查。" Foreground="#81C784"/>
             </Border>
 
-            <Border Background="White" CornerRadius="6" Padding="10" BorderBrush="#DDDDDD" BorderThickness="1">
+            <Border Background="#222226" CornerRadius="6" Padding="10" BorderBrush="#333337" BorderThickness="1">
                 <DockPanel>
                     <TextBlock Text=".txt 宣告行：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <Button DockPanel.Dock="Right" Content="複製 .txt 行" Padding="10,4" Margin="8,0,0,0"
+                    <Button DockPanel.Dock="Right" Content="複製 .txt 行" Margin="8,0,0,0"
                             Click="BtnCopyTxt_Click"/>
                     <TextBox x:Name="TxtOutputLine" IsReadOnly="True" FontFamily="Consolas" FontSize="13"
-                             VerticalContentAlignment="Center" Padding="6,4" Background="#FAFAFA"/>
+                             VerticalContentAlignment="Center" Padding="6,4"/>
                 </DockPanel>
             </Border>
         </StackPanel>

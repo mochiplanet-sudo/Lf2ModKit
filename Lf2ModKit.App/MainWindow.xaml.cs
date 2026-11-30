@@ -1,6 +1,9 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using Lf2ModKit.App.Abstractions;
 using Lf2ModKit.App.Modules.AtlasBuilder;
 
@@ -11,13 +14,21 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, UserControl> _viewCache = new();
     private readonly List<IToolModule> _modules = new();
 
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     public MainWindow()
     {
         InitializeComponent();
 
-        // 以後每寫好一個新模組，就在這裡註冊一行：
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            int useDark = 1;
+            DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int));
+        };
+
         _modules.Add(new AtlasBuilderModule());
-        // _modules.Add(new SheetPaddingModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)
