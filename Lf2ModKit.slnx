@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Lf2ModKit.App/Lf2ModKit.App.csproj" />
+  <Project Path="Lf2ModKit.Core/Lf2ModKit.Core.csproj" />
+</Solution>
