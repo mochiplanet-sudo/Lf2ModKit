@@ -1,6 +1,7 @@
 <UserControl x:Class="Lf2ModKit.App.Modules.AtlasBuilder.AtlasBuilderView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
              AllowDrop="True"
              DragOver="UserControl_DragOver"
              Drop="UserControl_Drop">
@@ -28,32 +29,44 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="資料前綴：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtDataPrefix" Width="130" Padding="5,3" Text="mahoro-r"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="起始編號：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtStartIndex" Width="55" Padding="5,3" Text="0"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="單格寬(px)：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtCellW" Width="60" Padding="5,3" Text="270"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="單格高(px)：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtCellH" Width="60" Padding="5,3" Text="270"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="橫向格數(欄)：" VerticalAlignment="Center"/>
-                        <TextBox x:Name="TxtCols" Width="45" Padding="5,3" Text="4"
+                        <Button Content="-" Width="24" Padding="0,2" Click="BtnColsMinus_Click"/>
+                        <TextBox x:Name="TxtCols" Width="42" Padding="5,3" Text="4" Margin="2,0"
+                                 HorizontalContentAlignment="Center"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
+                        <Button Content="+" Width="24" Padding="0,2" Click="BtnColsPlus_Click"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="直向排數(列)：" VerticalAlignment="Center"/>
-                        <TextBox x:Name="TxtRows" Width="45" Padding="5,3" Text="2"
+                        <Button Content="-" Width="24" Padding="0,2" Click="BtnRowsMinus_Click"/>
+                        <TextBox x:Name="TxtRows" Width="42" Padding="5,3" Text="2" Margin="2,0"
+                                 HorizontalContentAlignment="Center"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
+                        <Button Content="+" Width="24" Padding="0,2" Click="BtnRowsPlus_Click"/>
                     </StackPanel>
                 </WrapPanel>
             </StackPanel>

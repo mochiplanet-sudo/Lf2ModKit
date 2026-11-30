@@ -24,6 +24,17 @@ public partial class AtlasBuilderView : UserControl
         UpdatePreview();
     }
 
+    private void BtnColsMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtCols, -1, 1);
+    private void BtnColsPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtCols, 1, 1);
+    private void BtnRowsMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtRows, -1, 1);
+    private void BtnRowsPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtRows, 1, 1);
+
+    private static void StepIntTextBox(TextBox box, int delta, int min)
+    {
+        int current = int.TryParse(box.Text, out int val) ? val : min;
+        box.Text = Math.Max(min, current + delta).ToString();
+    }
+
     private void Input_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
