@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using Lf2ModKit.App.Abstractions;
 using Lf2ModKit.App.Modules.AtlasBuilder;
+using Lf2ModKit.App.Modules.AtlasRenumber;
 
 namespace Lf2ModKit.App;
 
@@ -29,6 +30,7 @@ public partial class MainWindow : Window
         };
 
         _modules.Add(new AtlasBuilderModule());
+        _modules.Add(new AtlasRenumberModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)

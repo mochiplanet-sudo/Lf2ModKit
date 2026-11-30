@@ -1,0 +1,165 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.AtlasRenumber.AtlasRenumberView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             AllowDrop="True"
+             DragOver="UserControl_DragOver"
+             Drop="UserControl_Drop">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 上方設定區 -->
+        <Border Grid.Row="0" Background="#222226" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                BorderBrush="#333337" BorderThickness="1">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="來源檔案：" VerticalAlignment="Center" Width="76"/>
+                    <Button DockPanel.Dock="Right" Content="開啟 .json..." Margin="6,0,0,0"
+                            Click="BtnOpenJson_Click"/>
+                    <TextBox x:Name="TxtFilePath" IsReadOnly="True" VerticalContentAlignment="Center"
+                             Padding="6,4" Text="（未指定檔案，可直接將 .json 拖入視窗或貼到下方左側欄）"/>
+                </DockPanel>
+
+                <WrapPanel Margin="0,0,0,8">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="資料前綴：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtDataPrefix" Width="130" Padding="5,3" Text="mahoro-r"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="圖檔名稱：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtImageName" Width="150" Padding="5,3" Text="mahoro-r_1.png"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="新起始編號：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtStartIndex" Width="60" Padding="5,3" Text="0"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                </WrapPanel>
+
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <RadioButton x:Name="RadRegrid" GroupName="RenumberMode" IsChecked="True"
+                                 Foreground="#E6E6E6" Margin="0,0,18,0"
+                                 Content="依欄列與單格尺寸重排（可縮減格數或放大尺寸）"
+                                 Checked="Mode_Changed"/>
+                    <RadioButton x:Name="RadPreserve" GroupName="RenumberMode"
+                                 Foreground="#E6E6E6"
+                                 Content="保留原檔每格座標（僅改前綴、編號並截取前 N 格）"
+                                 Checked="Mode_Changed"/>
+                </StackPanel>
+
+                <!-- 模式 A：重排參數 -->
+                <WrapPanel x:Name="RegridPanel">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                        <TextBlock Text="單格寬(px)：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtCellW" Width="60" Padding="5,3" Text="270"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                        <TextBlock Text="單格高(px)：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtCellH" Width="60" Padding="5,3" Text="270"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                        <TextBlock Text="橫向格數(欄)：" VerticalAlignment="Center"/>
+                        <Button Content="-" Width="24" Padding="0,2" Click="BtnColsMinus_Click"/>
+                        <TextBox x:Name="TxtCols" Width="42" Padding="5,3" Text="10" Margin="2,0"
+                                 HorizontalContentAlignment="Center"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                        <Button Content="+" Width="24" Padding="0,2" Click="BtnColsPlus_Click"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                        <TextBlock Text="直向排數(列)：" VerticalAlignment="Center"/>
+                        <Button Content="-" Width="24" Padding="0,2" Click="BtnRowsMinus_Click"/>
+                        <TextBox x:Name="TxtRows" Width="42" Padding="5,3" Text="7" Margin="2,0"
+                                 HorizontalContentAlignment="Center"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                    </StackPanel>
+                </WrapPanel>
+
+                <!-- 模式 B：保留原座標參數 -->
+                <WrapPanel x:Name="PreservePanel" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                        <TextBlock Text="保留前幾格：" VerticalAlignment="Center"/>
+                        <Button Content="-" Width="24" Padding="0,2" Click="BtnKeepMinus_Click"/>
+                        <TextBox x:Name="TxtKeepCount" Width="50" Padding="5,3" Text="70" Margin="2,0"
+                                 HorizontalContentAlignment="Center"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="Option_Changed"/>
+                        <Button Content="+" Width="24" Padding="0,2" Click="BtnKeepPlus_Click"/>
+                    </StackPanel>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 中間左右對照編輯與輸出 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <TextBlock Text="原始 JSON（可貼上或拖曳檔案）" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button DockPanel.Dock="Right" Content="清空" Click="BtnClearSource_Click"/>
+                    </DockPanel>
+                    <TextBox x:Name="TxtSourceJson" AcceptsReturn="True"
+                             FontFamily="Consolas" FontSize="12"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             TextChanged="TxtSourceJson_TextChanged"/>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <TextBlock Text="重編後 JSON 預覽" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button DockPanel.Dock="Right" Content="另存 .json" Margin="6,0,0,0"
+                                Click="BtnSaveJson_Click"/>
+                        <Button DockPanel.Dock="Right" Content="覆寫原檔" Margin="6,0,0,0"
+                                Click="BtnOverwriteJson_Click"/>
+                        <Button DockPanel.Dock="Right" Content="複製 JSON"
+                                Click="BtnCopyJson_Click"/>
+                    </DockPanel>
+                    <TextBox x:Name="TxtOutputJson" IsReadOnly="True"
+                             FontFamily="Consolas" FontSize="12"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- 下方狀態與 .txt 行 -->
+        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
+                <TextBlock x:Name="TxtStatus" Text="請貼上或開啟既有 .json 檔案。" Foreground="#81C784"/>
+            </Border>
+
+            <Border Background="#222226" CornerRadius="6" Padding="10" BorderBrush="#333337" BorderThickness="1">
+                <DockPanel>
+                    <TextBlock Text=".txt 宣告行：" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <Button DockPanel.Dock="Right" Content="複製 .txt 行" Margin="8,0,0,0"
+                            Click="BtnCopyTxt_Click"/>
+                    <TextBox x:Name="TxtOutputLine" IsReadOnly="True" FontFamily="Consolas" FontSize="13"
+                             VerticalContentAlignment="Center" Padding="6,4"/>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>
