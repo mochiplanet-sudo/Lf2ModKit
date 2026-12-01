@@ -102,15 +102,42 @@
                                  FontFamily="Consolas" FontSize="11.5"
                                  SelectionChanged="ListFramesA_SelectionChanged"/>
 
-                        <Border Grid.Column="2" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4">
-                            <Viewbox Stretch="Uniform" Margin="10">
-                                <Grid x:Name="CanvasHostA" Width="90" Height="90" Background="#1B1B20">
-                                    <Image x:Name="ImgSpriteA" Stretch="Fill"
-                                           RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                    <Canvas x:Name="OverlayA" IsHitTestVisible="False"/>
+                        <Grid Grid.Column="2">
+                            <Border x:Name="ViewportA" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4"
+                                    ClipToBounds="True"
+                                    PreviewMouseWheel="ViewportA_PreviewMouseWheel"
+                                    MouseLeftButtonDown="ViewportA_MouseDown"
+                                    MouseMove="ViewportA_MouseMove"
+                                    MouseLeftButtonUp="ViewportA_MouseUp">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Grid x:Name="CanvasHostA" Width="90" Height="90" Background="#1B1B20"
+                                          RenderTransformOrigin="0.5,0.5">
+                                        <Grid.RenderTransform>
+                                            <TransformGroup>
+                                                <ScaleTransform x:Name="ScaleA" ScaleX="1" ScaleY="1"/>
+                                                <TranslateTransform x:Name="PanA" X="0" Y="0"/>
+                                            </TransformGroup>
+                                        </Grid.RenderTransform>
+                                        <Image x:Name="ImgSpriteA" Stretch="Fill"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        <Canvas x:Name="OverlayA" IsHitTestVisible="False"/>
+                                    </Grid>
                                 </Grid>
-                            </Viewbox>
-                        </Border>
+                            </Border>
+
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                                    Background="#CC222226" BorderBrush="#3F3F46" BorderThickness="1" CornerRadius="4" Padding="4,2">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="TxtZoomA" Text="100%" VerticalAlignment="Center" Margin="4,0,6,0"
+                                               FontFamily="Consolas" FontSize="11" Foreground="#CCCCCC"/>
+                                    <Button Content="-" Padding="6,1" Margin="0,0,2,0" ToolTip="縮小" Click="BtnZoomOutA_Click"/>
+                                    <Button Content="+" Padding="6,1" Margin="0,0,4,0" ToolTip="放大" Click="BtnZoomInA_Click"/>
+                                    <Button Content="圖格" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放至符合圖格大小" Click="BtnFitCellA_Click"/>
+                                    <Button Content="全框" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放並置中顯示超出邊界的全部判定框" Click="BtnFitAllA_Click"/>
+                                    <Button Content="1:1" Padding="6,1" ToolTip="重設為 100% 並置中" Click="BtnResetZoomA_Click"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                     </Grid>
 
                     <TextBlock Grid.Row="3" x:Name="TxtInfoA" Margin="0,8,0,0"
@@ -178,15 +205,42 @@
                                  FontFamily="Consolas" FontSize="11.5"
                                  SelectionChanged="ListFramesB_SelectionChanged"/>
 
-                        <Border Grid.Column="2" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4">
-                            <Viewbox Stretch="Uniform" Margin="10">
-                                <Grid x:Name="CanvasHostB" Width="90" Height="90" Background="#1B1B20">
-                                    <Image x:Name="ImgSpriteB" Stretch="Fill"
-                                           RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                    <Canvas x:Name="OverlayB" IsHitTestVisible="False"/>
+                        <Grid Grid.Column="2">
+                            <Border x:Name="ViewportB" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4"
+                                    ClipToBounds="True"
+                                    PreviewMouseWheel="ViewportB_PreviewMouseWheel"
+                                    MouseLeftButtonDown="ViewportB_MouseDown"
+                                    MouseMove="ViewportB_MouseMove"
+                                    MouseLeftButtonUp="ViewportB_MouseUp">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Grid x:Name="CanvasHostB" Width="90" Height="90" Background="#1B1B20"
+                                          RenderTransformOrigin="0.5,0.5">
+                                        <Grid.RenderTransform>
+                                            <TransformGroup>
+                                                <ScaleTransform x:Name="ScaleB" ScaleX="1" ScaleY="1"/>
+                                                <TranslateTransform x:Name="PanB" X="0" Y="0"/>
+                                            </TransformGroup>
+                                        </Grid.RenderTransform>
+                                        <Image x:Name="ImgSpriteB" Stretch="Fill"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        <Canvas x:Name="OverlayB" IsHitTestVisible="False"/>
+                                    </Grid>
                                 </Grid>
-                            </Viewbox>
-                        </Border>
+                            </Border>
+
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                                    Background="#CC222226" BorderBrush="#3F3F46" BorderThickness="1" CornerRadius="4" Padding="4,2">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="TxtZoomB" Text="100%" VerticalAlignment="Center" Margin="4,0,6,0"
+                                               FontFamily="Consolas" FontSize="11" Foreground="#CCCCCC"/>
+                                    <Button Content="-" Padding="6,1" Margin="0,0,2,0" ToolTip="縮小" Click="BtnZoomOutB_Click"/>
+                                    <Button Content="+" Padding="6,1" Margin="0,0,4,0" ToolTip="放大" Click="BtnZoomInB_Click"/>
+                                    <Button Content="圖格" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放至符合圖格大小" Click="BtnFitCellB_Click"/>
+                                    <Button Content="全框" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放並置中顯示超出邊界的全部判定框" Click="BtnFitAllB_Click"/>
+                                    <Button Content="1:1" Padding="6,1" ToolTip="重設為 100% 並置中" Click="BtnResetZoomB_Click"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                     </Grid>
 
                     <TextBlock Grid.Row="3" x:Name="TxtInfoB" Margin="0,8,0,0"
@@ -199,7 +253,7 @@
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
             <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
                 <TextBlock x:Name="TxtStatus"
-                           Text="就緒：請將經典版或 LF2R 的 .txt 拖入預覽區，系統會自動嘗試定位同層／上層圖檔。"
+                           Text="就緒：請將經典版或 LF2R 的 .txt 拖入預覽區，滾輪縮放、左鍵拖曳平移。"
                            Foreground="#81C784" TextWrapping="Wrap"/>
             </Border>
         </StackPanel>

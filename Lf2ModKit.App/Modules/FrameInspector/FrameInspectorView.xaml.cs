@@ -19,6 +19,9 @@ namespace Lf2ModKit.App.Modules.FrameInspector;
 
 public partial class FrameInspectorView : UserControl
 {
+    private const double MinZoom = 0.1;
+    private const double MaxZoom = 16.0;
+
     private static readonly Brush SuccessBg = CreateFrozenBrush(0x1B, 0x3A, 0x24);
     private static readonly Brush SuccessFg = CreateFrozenBrush(0x81, 0xC7, 0x84);
     private static readonly Brush ErrorBg = CreateFrozenBrush(0x3E, 0x1A, 0x1E);
@@ -43,7 +46,11 @@ public partial class FrameInspectorView : UserControl
         public required Button BtnPlay { get; init; }
         public required CheckBox ChkBlackKey { get; init; }
         public required ListBox ListFrames { get; init; }
+        public required Border Viewport { get; init; }
         public required Grid CanvasHost { get; init; }
+        public required ScaleTransform ScaleTransform { get; init; }
+        public required TranslateTransform PanTransform { get; init; }
+        public required TextBlock TxtZoom { get; init; }
         public required Image ImgSprite { get; init; }
         public required Canvas Overlay { get; init; }
         public required TextBlock TxtInfo { get; init; }
@@ -54,6 +61,13 @@ public partial class FrameInspectorView : UserControl
         public Dictionary<int, int> FrameIndexById { get; } = new();
         public bool SuppressListSelection { get; set; }
         public bool SuppressBlackKeyChanged { get; set; }
+
+        public int CurrentHostW { get; set; } = 90;
+        public int CurrentHostH { get; set; } = 90;
+        public double CurrentDrawScale { get; set; } = 1.0;
+
+        public bool IsPanning { get; set; }
+        public Point LastMousePos { get; set; }
 
         public DispatcherTimer? PlayTimer { get; set; }
         public int PlayTickCountdown { get; set; }
@@ -81,7 +95,11 @@ public partial class FrameInspectorView : UserControl
             BtnPlay = BtnPlayA,
             ChkBlackKey = ChkBlackKeyA,
             ListFrames = ListFramesA,
+            Viewport = ViewportA,
             CanvasHost = CanvasHostA,
+            ScaleTransform = ScaleA,
+            PanTransform = PanA,
+            TxtZoom = TxtZoomA,
             ImgSprite = ImgSpriteA,
             Overlay = OverlayA,
             TxtInfo = TxtInfoA
@@ -95,7 +113,11 @@ public partial class FrameInspectorView : UserControl
             BtnPlay = BtnPlayB,
             ChkBlackKey = ChkBlackKeyB,
             ListFrames = ListFramesB,
+            Viewport = ViewportB,
             CanvasHost = CanvasHostB,
+            ScaleTransform = ScaleB,
+            PanTransform = PanB,
+            TxtZoom = TxtZoomB,
             ImgSprite = ImgSpriteB,
             Overlay = OverlayB,
             TxtInfo = TxtInfoB
@@ -246,7 +268,6 @@ public partial class FrameInspectorView : UserControl
             slot.Document = doc;
             slot.TxtFilePath.Text = filePath;
 
-            // 自動往上層找匹配的圖檔根目錄
             string? detectedRoot = _spriteService.TryAutoDetectRootDirectory(filePath, doc.Header);
             if (detectedRoot != null)
             {
@@ -272,6 +293,7 @@ public partial class FrameInspectorView : UserControl
             slot.SuppressListSelection = false;
 
             RenderCurrentFrame(slot);
+            FitView(slot, includeOverlayBounds: false);
 
             string fmtName = doc.Format == Lf2DataFormat.Remastered ? "LF2R 新版" : "經典舊版";
             string rootHint = slot.SpriteRootDir != null
@@ -430,7 +452,6 @@ public partial class FrameInspectorView : UserControl
 
         if (targetId <= 0 || targetId >= 999 || !slot.FrameIndexById.TryGetValue(targetId, out int nextIdx))
         {
-            // 若到達結尾 (999/1000/0)，回到 standing (0) 或第一格循環
             nextIdx = slot.FrameIndexById.TryGetValue(0, out int standIdx) ? standIdx : 0;
         }
 
@@ -438,6 +459,194 @@ public partial class FrameInspectorView : UserControl
         slot.ListFrames.ScrollIntoView(slot.ListFrames.SelectedItem);
         slot.PlayTickCountdown = GetCurrentWaitTicks(slot);
     }
+
+    // === 縮放與平移控制 ===
+
+    private void ViewportA_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotA, e);
+    private void ViewportB_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotB, e);
+
+    private static void HandleMouseWheel(SlotContext slot, MouseWheelEventArgs e)
+    {
+        double oldScale = slot.ScaleTransform.ScaleX;
+        double factor = e.Delta > 0 ? 1.15 : (1.0 / 1.15);
+        double newScale = Math.Clamp(oldScale * factor, MinZoom, MaxZoom);
+
+        if (Math.Abs(newScale - oldScale) < 1e-6)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        Point mousePos = e.GetPosition(slot.Viewport);
+        double dx = mousePos.X - (slot.Viewport.ActualWidth / 2.0);
+        double dy = mousePos.Y - (slot.Viewport.ActualHeight / 2.0);
+
+        double ratio = newScale / oldScale;
+        double newPanX = dx - (dx - slot.PanTransform.X) * ratio;
+        double newPanY = dy - (dy - slot.PanTransform.Y) * ratio;
+
+        ApplyViewTransform(slot, newScale, newPanX, newPanY);
+        e.Handled = true;
+    }
+
+    private void ViewportA_MouseDown(object sender, MouseButtonEventArgs e) => HandleMouseDown(_slotA, e);
+    private void ViewportB_MouseDown(object sender, MouseButtonEventArgs e) => HandleMouseDown(_slotB, e);
+
+    private static void HandleMouseDown(SlotContext slot, MouseButtonEventArgs e)
+    {
+        slot.IsPanning = true;
+        slot.LastMousePos = e.GetPosition(slot.Viewport);
+        slot.Viewport.Cursor = Cursors.Hand;
+        slot.Viewport.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void ViewportA_MouseMove(object sender, MouseEventArgs e) => HandleMouseMove(_slotA, e);
+    private void ViewportB_MouseMove(object sender, MouseEventArgs e) => HandleMouseMove(_slotB, e);
+
+    private static void HandleMouseMove(SlotContext slot, MouseEventArgs e)
+    {
+        if (!slot.IsPanning) return;
+        Point cur = e.GetPosition(slot.Viewport);
+        Vector delta = cur - slot.LastMousePos;
+        slot.LastMousePos = cur;
+
+        slot.PanTransform.X += delta.X;
+        slot.PanTransform.Y += delta.Y;
+    }
+
+    private void ViewportA_MouseUp(object sender, MouseButtonEventArgs e) => HandleMouseUp(_slotA);
+    private void ViewportB_MouseUp(object sender, MouseButtonEventArgs e) => HandleMouseUp(_slotB);
+
+    private static void HandleMouseUp(SlotContext slot)
+    {
+        if (!slot.IsPanning) return;
+        slot.IsPanning = false;
+        slot.Viewport.Cursor = Cursors.Arrow;
+        if (slot.Viewport.IsMouseCaptured)
+        {
+            slot.Viewport.ReleaseMouseCapture();
+        }
+    }
+
+    private void BtnZoomOutA_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotA, 1.0 / 1.25);
+    private void BtnZoomInA_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotA, 1.25);
+    private void BtnFitCellA_Click(object sender, RoutedEventArgs e) => FitView(_slotA, includeOverlayBounds: false);
+    private void BtnFitAllA_Click(object sender, RoutedEventArgs e) => FitView(_slotA, includeOverlayBounds: true);
+    private void BtnResetZoomA_Click(object sender, RoutedEventArgs e) => ApplyViewTransform(_slotA, 1.0, 0, 0);
+
+    private void BtnZoomOutB_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotB, 1.0 / 1.25);
+    private void BtnZoomInB_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotB, 1.25);
+    private void BtnFitCellB_Click(object sender, RoutedEventArgs e) => FitView(_slotB, includeOverlayBounds: false);
+    private void BtnFitAllB_Click(object sender, RoutedEventArgs e) => FitView(_slotB, includeOverlayBounds: true);
+    private void BtnResetZoomB_Click(object sender, RoutedEventArgs e) => ApplyViewTransform(_slotB, 1.0, 0, 0);
+
+    private static void StepZoomCentered(SlotContext slot, double factor)
+    {
+        double oldScale = slot.ScaleTransform.ScaleX;
+        double newScale = Math.Clamp(oldScale * factor, MinZoom, MaxZoom);
+        double ratio = newScale / oldScale;
+        ApplyViewTransform(slot, newScale, slot.PanTransform.X * ratio, slot.PanTransform.Y * ratio);
+    }
+
+    private void FitView(SlotContext slot, bool includeOverlayBounds)
+    {
+        if (slot.Viewport.ActualWidth <= 10 || slot.Viewport.ActualHeight <= 10)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ApplyFitViewNow(slot, includeOverlayBounds));
+            return;
+        }
+        ApplyFitViewNow(slot, includeOverlayBounds);
+    }
+
+    private void ApplyFitViewNow(SlotContext slot, bool includeOverlayBounds)
+    {
+        int hostW = Math.Max(1, slot.CurrentHostW);
+        int hostH = Math.Max(1, slot.CurrentHostH);
+        double drawScale = slot.CurrentDrawScale;
+
+        double minX = 0;
+        double minY = 0;
+        double maxX = hostW;
+        double maxY = hostH;
+
+        if (includeOverlayBounds && slot.Document != null && slot.ListFrames.SelectedIndex >= 0)
+        {
+            Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
+
+            if (ChkShowBdy.IsChecked == true)
+            {
+                foreach (Lf2Box b in frame.Bodies)
+                {
+                    minX = Math.Min(minX, b.X * drawScale);
+                    minY = Math.Min(minY, b.Y * drawScale);
+                    maxX = Math.Max(maxX, (b.X + b.W) * drawScale);
+                    maxY = Math.Max(maxY, (b.Y + b.H) * drawScale);
+                }
+            }
+
+            if (ChkShowItr.IsChecked == true)
+            {
+                foreach (Lf2Box itr in frame.Itrs)
+                {
+                    minX = Math.Min(minX, itr.X * drawScale);
+                    minY = Math.Min(minY, itr.Y * drawScale);
+                    maxX = Math.Max(maxX, (itr.X + itr.W) * drawScale);
+                    maxY = Math.Max(maxY, (itr.Y + itr.H) * drawScale);
+                }
+            }
+
+            if (ChkShowCenter.IsChecked == true)
+            {
+                double cx = frame.CenterX * drawScale;
+                double cy = frame.CenterY * drawScale;
+                minX = Math.Min(minX, cx);
+                minY = Math.Min(minY, cy);
+                maxX = Math.Max(maxX, cx);
+                maxY = Math.Max(maxY, cy);
+            }
+
+            if (ChkShowPoints.IsChecked == true)
+            {
+                double pad = 12 * drawScale;
+                foreach (Lf2Point p in frame.Points)
+                {
+                    minX = Math.Min(minX, p.X * drawScale - pad);
+                    minY = Math.Min(minY, p.Y * drawScale - pad);
+                    maxX = Math.Max(maxX, p.X * drawScale + pad);
+                    maxY = Math.Max(maxY, p.Y * drawScale + pad);
+                }
+            }
+        }
+
+        double boxW = Math.Max(10.0, maxX - minX);
+        double boxH = Math.Max(10.0, maxY - minY);
+        double availW = Math.Max(40.0, slot.Viewport.ActualWidth - 28.0);
+        double availH = Math.Max(40.0, slot.Viewport.ActualHeight - 28.0);
+
+        double newScale = Math.Clamp(Math.Min(availW / boxW, availH / boxH), MinZoom, 6.0);
+
+        double boxCenterX = (minX + maxX) / 2.0;
+        double boxCenterY = (minY + maxY) / 2.0;
+        double hostCenterX = hostW / 2.0;
+        double hostCenterY = hostH / 2.0;
+
+        double panX = -(boxCenterX - hostCenterX) * newScale;
+        double panY = -(boxCenterY - hostCenterY) * newScale;
+
+        ApplyViewTransform(slot, newScale, panX, panY);
+    }
+
+    private static void ApplyViewTransform(SlotContext slot, double scale, double panX, double panY)
+    {
+        slot.ScaleTransform.ScaleX = scale;
+        slot.ScaleTransform.ScaleY = scale;
+        slot.PanTransform.X = panX;
+        slot.PanTransform.Y = panY;
+        slot.TxtZoom.Text = $"{Math.Round(scale * 100)}%";
+    }
+
+    // === 繪製影格與判定框 ===
 
     private void RenderCurrentFrame(SlotContext slot)
     {
@@ -485,6 +694,10 @@ public partial class FrameInspectorView : UserControl
             slot.ImgSprite.Source = null;
         }
 
+        slot.CurrentHostW = hostW;
+        slot.CurrentHostH = hostH;
+        slot.CurrentDrawScale = drawScale;
+
         slot.CanvasHost.Width = hostW;
         slot.CanvasHost.Height = hostH;
         slot.Overlay.Width = hostW;
@@ -514,11 +727,10 @@ public partial class FrameInspectorView : UserControl
 
     private void DrawOverlay(Canvas canvas, Lf2Frame frame, int hostW, int hostH, double scale)
     {
-        double stroke = Math.Max(1.0, scale * 0.55);
+        double stroke = Math.Max(1.2, scale * 0.65);
         double fontSize = Math.Max(8.0, scale * 4.5);
         bool showLabels = ChkShowLabels.IsChecked == true;
 
-        // 圖格邊框參考線
         var frameOutline = new Rectangle
         {
             Width = hostW,
