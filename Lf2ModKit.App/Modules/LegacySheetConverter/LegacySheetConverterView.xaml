@@ -5,6 +5,28 @@
              AllowDrop="True"
              DragOver="UserControl_DragOver"
              Drop="UserControl_Drop">
+    <UserControl.Resources>
+        <DrawingBrush x:Key="CheckerBrush" TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#CCCCCC">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,16,16"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#E8E8EC">
+                        <GeometryDrawing.Geometry>
+                            <GeometryGroup>
+                                <RectangleGeometry Rect="0,0,8,8"/>
+                                <RectangleGeometry Rect="8,8,8,8"/>
+                            </GeometryGroup>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -67,7 +89,7 @@
                 </WrapPanel>
 
                 <WrapPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,12,4">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
                         <TextBlock Text="輸出留白(px) 左：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtPadLeft" Width="42" Padding="5,3" Text="0"
                                  b:TextBoxBehavior.SelectAllOnFocus="True"
@@ -85,13 +107,13 @@
                                  b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
                         <TextBlock Text="輸出欄數(0=不變)：" VerticalAlignment="Center"/>
                         <TextBox x:Name="TxtOutCols" Width="44" Padding="5,3" Text="0"
                                  b:TextBoxBehavior.SelectAllOnFocus="True"
                                  TextChanged="Input_Changed"/>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <StackPanel Orientation="Horizontal">
                         <Button Content="緊密拼格 (0)" Padding="8,3" Margin="0,0,6,0"
                                 Click="BtnPresetTight_Click"/>
                         <Button Content="留原格距 (右下+1)" Padding="8,3" Margin="0,0,6,0"
@@ -110,54 +132,114 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
+            <!-- 左側：舊版來源擷取預覽 -->
             <Border Grid.Column="0" Background="#222226" CornerRadius="6" Padding="8"
                     BorderBrush="#333337" BorderThickness="1">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <TextBlock Text="舊版來源擷取預覽（綠框＝保留區，不含分隔線）" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                        <TextBlock Text="舊版來源擷取預覽（綠框＝保留區）" FontWeight="Bold" VerticalAlignment="Center"/>
                         <TextBlock x:Name="TxtSrcInfo" DockPanel.Dock="Right" Foreground="#AAAAAA" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <Border Background="#141414" CornerRadius="4" BorderBrush="#333337" BorderThickness="1">
+
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                            <Button Content="適應" Padding="6,2" Margin="0,0,4,0" Click="BtnSrcZoomFit_Click"/>
+                            <Button Content="-" Width="22" Padding="0,2" Margin="0,0,2,0" Click="BtnSrcZoomOut_Click"/>
+                            <Button Content="+" Width="22" Padding="0,2" Margin="0,0,4,0" Click="BtnSrcZoomIn_Click"/>
+                            <Button Content="1x" Padding="6,2" Margin="0,0,4,0" Click="BtnSrcZoom1x_Click"/>
+                            <Button Content="4x" Padding="6,2" Margin="0,0,8,0" Click="BtnSrcZoom4x_Click"/>
+                            <TextBlock x:Name="TxtSrcZoom" Text="—" Foreground="#BBBBBB" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="滾輪縮放 / 拖曳平移" Foreground="#777777" FontSize="11"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <Border Background="#141414" CornerRadius="4" BorderBrush="#333337" BorderThickness="1" ClipToBounds="True">
                         <Grid>
                             <TextBlock x:Name="TxtSrcDropHint"
                                        Text="把舊版 .bmp / .png 拖曳到這裡，或點上方「選擇圖片...」"
-                                       Foreground="#888888" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Viewbox Stretch="Uniform">
-                                <Grid x:Name="SrcPreviewStage">
-                                    <Image x:Name="SrcPreviewImage" Stretch="Fill"
-                                           RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                    <Canvas x:Name="SrcGridOverlay" IsHitTestVisible="False"/>
+                                       Foreground="#888888" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsHitTestVisible="False"/>
+                            <ScrollViewer x:Name="SrcScrollViewer"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto"
+                                          Padding="0"
+                                          SizeChanged="SrcScrollViewer_SizeChanged"
+                                          PreviewMouseWheel="SrcScrollViewer_PreviewMouseWheel"
+                                          PreviewMouseLeftButtonDown="SrcScrollViewer_PreviewMouseLeftButtonDown"
+                                          PreviewMouseMove="SrcScrollViewer_PreviewMouseMove"
+                                          PreviewMouseLeftButtonUp="SrcScrollViewer_PreviewMouseLeftButtonUp"
+                                          LostMouseCapture="SrcScrollViewer_LostMouseCapture">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent">
+                                    <Grid x:Name="SrcPreviewStage" RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                        <Image x:Name="SrcPreviewImage" Stretch="Fill"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        <Canvas x:Name="SrcGridOverlay" IsHitTestVisible="False"/>
+                                    </Grid>
                                 </Grid>
-                            </Viewbox>
+                            </ScrollViewer>
                         </Grid>
                     </Border>
                 </DockPanel>
             </Border>
 
+            <!-- 右側：新版排版輸出預覽 -->
             <Border Grid.Column="2" Background="#222226" CornerRadius="6" Padding="8"
                     BorderBrush="#333337" BorderThickness="1">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                         <TextBlock Text="新版排版輸出預覽" FontWeight="Bold" VerticalAlignment="Center"/>
                         <Button x:Name="BtnExportPng" DockPanel.Dock="Right" Content="匯出 PNG..." Margin="8,0,0,0"
                                 IsEnabled="False" Click="BtnExportPng_Click"/>
-                        <CheckBox x:Name="ChkShowDstGrid" DockPanel.Dock="Right" Content="顯示輔助格線（不寫入圖檔）"
+                        <CheckBox x:Name="ChkShowDstGrid" DockPanel.Dock="Right" Content="輔助格線"
                                   IsChecked="True" VerticalAlignment="Center" Margin="8,0,0,0"
                                   Checked="ChkShowDstGrid_Changed" Unchecked="ChkShowDstGrid_Changed"/>
+                        <CheckBox x:Name="ChkCheckerBg" DockPanel.Dock="Right" Content="棋盤格底"
+                                  IsChecked="True" VerticalAlignment="Center" Margin="8,0,0,0"
+                                  Checked="ChkCheckerBg_Changed" Unchecked="ChkCheckerBg_Changed"/>
                         <TextBlock x:Name="TxtDstInfo" DockPanel.Dock="Right" Foreground="#AAAAAA" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <Border Background="#141414" CornerRadius="4" BorderBrush="#333337" BorderThickness="1">
+
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                            <Button Content="適應" Padding="6,2" Margin="0,0,4,0" Click="BtnDstZoomFit_Click"/>
+                            <Button Content="-" Width="22" Padding="0,2" Margin="0,0,2,0" Click="BtnDstZoomOut_Click"/>
+                            <Button Content="+" Width="22" Padding="0,2" Margin="0,0,4,0" Click="BtnDstZoomIn_Click"/>
+                            <Button Content="1x" Padding="6,2" Margin="0,0,4,0" Click="BtnDstZoom1x_Click"/>
+                            <Button Content="2x" Padding="6,2" Margin="0,0,4,0" Click="BtnDstZoom2x_Click"/>
+                            <Button Content="4x" Padding="6,2" Margin="0,0,4,0" Click="BtnDstZoom4x_Click"/>
+                            <Button Content="8x" Padding="6,2" Margin="0,0,8,0" Click="BtnDstZoom8x_Click"/>
+                            <TextBlock x:Name="TxtDstZoom" Text="—" Foreground="#BBBBBB" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="滾輪縮放 / 拖曳平移" Foreground="#777777" FontSize="11"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <Border x:Name="DstPreviewBorder" Background="{StaticResource CheckerBrush}"
+                            CornerRadius="4" BorderBrush="#333337" BorderThickness="1" ClipToBounds="True">
                         <Grid>
                             <TextBlock x:Name="TxtDstEmptyHint"
                                        Text="載入有效圖檔後將即時顯示重排結果"
-                                       Foreground="#888888" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <Viewbox Stretch="Uniform">
-                                <Grid x:Name="DstPreviewStage">
-                                    <Image x:Name="DstPreviewImage" Stretch="Fill"
-                                           RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                    <Canvas x:Name="DstGridOverlay" IsHitTestVisible="False"/>
+                                       Foreground="#55555B" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsHitTestVisible="False"/>
+                            <ScrollViewer x:Name="DstScrollViewer"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto"
+                                          Padding="0"
+                                          SizeChanged="DstScrollViewer_SizeChanged"
+                                          PreviewMouseWheel="DstScrollViewer_PreviewMouseWheel"
+                                          PreviewMouseLeftButtonDown="DstScrollViewer_PreviewMouseLeftButtonDown"
+                                          PreviewMouseMove="DstScrollViewer_PreviewMouseMove"
+                                          PreviewMouseLeftButtonUp="DstScrollViewer_PreviewMouseLeftButtonUp"
+                                          LostMouseCapture="DstScrollViewer_LostMouseCapture">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent">
+                                    <Grid x:Name="DstPreviewStage" RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                        <Image x:Name="DstPreviewImage" Stretch="Fill"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        <Canvas x:Name="DstGridOverlay" IsHitTestVisible="False"/>
+                                    </Grid>
                                 </Grid>
-                            </Viewbox>
+                            </ScrollViewer>
                         </Grid>
                     </Border>
                 </DockPanel>

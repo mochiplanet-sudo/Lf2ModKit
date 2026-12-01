@@ -65,7 +65,7 @@ public static class LegacySheetConverterService
             opt.PadLeft < 0 || opt.PadTop < 0 || opt.PadRight < 0 || opt.PadBottom < 0 ||
             opt.OutColumns < 0)
         {
-            return Fail("參數錯誤：格寬高與欄列數必須為正整數，分隔線與留白不可小於 0。");
+            return Fail("參數錯誤：格寬高與欄列數需大於 0，分隔線與留白不可小於 0。");
         }
 
         int dstCellW = opt.PadLeft + opt.SrcCellWidth + opt.PadRight;
@@ -91,7 +91,6 @@ public static class LegacySheetConverterService
             int pitchX = opt.SrcCellWidth + opt.SeparatorSize;
             int pitchY = opt.SrcCellHeight + opt.SeparatorSize;
 
-            // 最後一欄/列即使缺少最外緣分隔線，只要有效圖格沒被截斷仍可正常擷取
             int minReqW = (opt.Columns - 1) * pitchX + opt.SrcCellWidth;
             int minReqH = (opt.Rows - 1) * pitchY + opt.SrcCellHeight;
 
