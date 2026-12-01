@@ -1,0 +1,360 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.SpriteBgRemover.SpriteBgRemoverView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             AllowDrop="True"
+             DragOver="UserControl_DragOver"
+             Drop="UserControl_Drop">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <DrawingBrush x:Key="CheckerBrush" TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#CCCCCC">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,16,16"/>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#E8E8EC">
+                        <GeometryDrawing.Geometry>
+                            <GeometryGroup>
+                                <RectangleGeometry Rect="0,0,8,8"/>
+                                <RectangleGeometry Rect="8,8,8,8"/>
+                            </GeometryGroup>
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="#1E1E22"/>
+            <Setter Property="Foreground" Value="#E6E6E6"/>
+            <Setter Property="BorderBrush" Value="#45454C"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 頂部：來源檔案與分格設定 -->
+        <Border Grid.Row="0" Background="#222226" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                BorderBrush="#333337" BorderThickness="1">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock Text="來源圖檔：" VerticalAlignment="Center" Width="76"/>
+                    <Button DockPanel.Dock="Right" Content="重新載入" Margin="6,0,0,0"
+                            Click="BtnReload_Click"/>
+                    <Button DockPanel.Dock="Right" Content="選擇圖片..." Margin="6,0,0,0"
+                            Click="BtnBrowse_Click"/>
+                    <TextBox x:Name="TxtImagePath" VerticalContentAlignment="Center" Padding="6,4"
+                             TextChanged="TextBox_Changed"/>
+                </DockPanel>
+
+                <WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,10,0">
+                        <TextBlock Text="分格獨立處理（0=整張直接算） 寬：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtCellW" Width="48" Padding="5,3" Text="0"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="TextBox_Changed"/>
+                        <TextBlock Text=" 高：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtCellH" Width="48" Padding="5,3" Text="0"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 TextChanged="TextBox_Changed"/>
+                    </StackPanel>
+                    <Button Content="整張 (0×0)" Padding="8,3" Margin="0,0,6,0" Click="BtnPresetWhole_Click"/>
+                    <Button Content="79×79" Padding="8,3" Margin="0,0,6,0" Click="BtnPreset79_Click"/>
+                    <Button Content="90×90" Padding="8,3" Margin="0,0,10,0" Click="BtnPreset90_Click"/>
+                    <TextBlock Text="（緊密拼格圖建議填單格寬高，避免跨格吃到鄰居色）"
+                               Foreground="#9A9AA0" FontSize="11" VerticalAlignment="Center"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 中央主區：左側參數與局部覆寫面板 + 右側單張放大預覽 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="360"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左側控制面板 -->
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <!-- 參數調整卡片 -->
+                    <Border x:Name="ParamCardBorder" Background="#222226" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                            BorderBrush="#333337" BorderThickness="1">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <CheckBox x:Name="ChkShowHelp" DockPanel.Dock="Right" Content="顯示說明"
+                                          IsChecked="False" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <Button x:Name="BtnBackToGlobal" DockPanel.Dock="Right" Content="切回全域"
+                                        Padding="8,2" Visibility="Collapsed" Click="BtnBackToGlobal_Click"/>
+                                <TextBlock x:Name="TxtEditingTarget" Text="參數調整：全域設定"
+                                           FontWeight="Bold" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <!-- 純黑去背 -->
+                            <CheckBox x:Name="ChkRemovePureBlack" Content="啟用純黑去背 (0,0,0)"
+                                      IsChecked="True" Margin="0,0,0,4"
+                                      ToolTip="將嚴格純黑 (0,0,0) 清成透明（含四肢圍住的封閉純黑洞）。"
+                                      Checked="CheckBox_Changed" Unchecked="CheckBox_Changed"/>
+                            <TextBlock Text="將嚴格純黑 (0,0,0) 清成透明（含四肢圍住的封閉純黑洞）。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="20,0,0,8"/>
+
+                            <!-- 外圍底色容差 -->
+                            <DockPanel Margin="0,2,0,4"
+                                       ToolTip="只從外邊界連通清除接近純黑的雜底（如壓縮黑邊），不會鑽進墨鏡或內部陰影。">
+                                <TextBlock Text="外圍底色容差 (0～30)：" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button Content="-" Width="24" Padding="0,2" Click="BtnOuterTolMinus_Click"/>
+                                    <TextBox x:Name="TxtOuterTol" Width="46" Padding="5,3" Text="0" Margin="2,0"
+                                             HorizontalContentAlignment="Center"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             TextChanged="TextBox_Changed"/>
+                                    <Button Content="+" Width="24" Padding="0,2" Click="BtnOuterTolPlus_Click"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock Text="只從外邊界連通清除接近純黑的雜底（如壓縮黑邊），不會鑽進墨鏡或內部陰影。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                            <Border Height="1" Background="#333337" Margin="0,4,0,8"/>
+
+                            <!-- 外緣去黑暈 -->
+                            <CheckBox x:Name="ChkDecontaminateEdge" Content="啟用外緣去黑暈（鄰近色反推 Alpha）"
+                                      IsChecked="True" Margin="0,0,0,4"
+                                      ToolTip="只針對緊貼透明邊的外緣像素，借用相鄰實心色推算原本的前景原色與透明度。"
+                                      Checked="CheckBox_Changed" Unchecked="CheckBox_Changed"/>
+                            <TextBlock Text="只針對緊貼透明邊的外緣像素，借用相鄰實心色推算原本的前景原色與透明度。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="20,0,0,8"/>
+
+                            <!-- 去暈強度 -->
+                            <DockPanel Margin="0,2,0,4"
+                                       ToolTip="控制向推算結果混合的力道；覺得邊緣修得太淡或發虛時可調降（如 60～80%）。">
+                                <TextBlock Text="去暈強度 (0～100%)：" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button Content="-" Width="24" Padding="0,2" Click="BtnStrengthMinus_Click"/>
+                                    <TextBox x:Name="TxtStrength" Width="46" Padding="5,3" Text="100" Margin="2,0"
+                                             HorizontalContentAlignment="Center"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             TextChanged="TextBox_Changed"/>
+                                    <Button Content="+" Width="24" Padding="0,2" Click="BtnStrengthPlus_Click"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock Text="控制向推算結果混合的力道；覺得邊緣修得太淡或發虛時可調降（如 60～80%）。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                            <!-- 色線容許度 -->
+                            <DockPanel Margin="0,2,0,4"
+                                       ToolTip="邊緣色偏離「黑→鄰居色」線段的容許上限；帶色偏的暗邊（如偏暗橄欖邊）抓不到時可調高。">
+                                <TextBlock Text="色線容許度 (0～120)：" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button Content="-" Width="24" Padding="0,2" Click="BtnColorTolMinus_Click"/>
+                                    <TextBox x:Name="TxtColorTol" Width="46" Padding="5,3" Text="45" Margin="2,0"
+                                             HorizontalContentAlignment="Center"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             TextChanged="TextBox_Changed"/>
+                                    <Button Content="+" Width="24" Padding="0,2" Click="BtnColorTolPlus_Click"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock Text="邊緣色偏離「黑→鄰居色」線段的容許上限；帶色偏的暗邊（如偏暗橄欖邊）抓不到時可調高。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                            <!-- 往內層數 -->
+                            <DockPanel Margin="0,2,0,4"
+                                       ToolTip="外緣去黑暈往內推幾層像素；若黑暈有 2px 厚或凹槽卡在第二層，可調到 2～3。">
+                                <TextBlock Text="往內處理層數 (1～4 px)：" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button Content="-" Width="24" Padding="0,2" Click="BtnPassesMinus_Click"/>
+                                    <TextBox x:Name="TxtEdgePasses" Width="46" Padding="5,3" Text="1" Margin="2,0"
+                                             HorizontalContentAlignment="Center"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             TextChanged="TextBox_Changed"/>
+                                    <Button Content="+" Width="24" Padding="0,2" Click="BtnPassesPlus_Click"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock Text="外緣去黑暈往內推幾層像素；若黑暈有 2px 厚或凹槽卡在第二層，可調到 2～3。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                            <!-- 含斜角邊緣 -->
+                            <CheckBox x:Name="ChkDiagonalEdges" Content="含斜角邊緣 (8-連通)"
+                                      IsChecked="True" Margin="0,2,0,4"
+                                      ToolTip="把「只對角接觸透明區」的像素（例如頭巾結凹槽黑點）也算進外緣一起處理。"
+                                      Checked="CheckBox_Changed" Unchecked="CheckBox_Changed"/>
+                            <TextBlock Text="把「只對角接觸透明區」的像素（例如頭巾結凹槽黑點）也算進外緣一起處理。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="20,0,0,8"/>
+
+                            <!-- 極淡殘影裁切 -->
+                            <DockPanel Margin="0,2,0,0"
+                                       ToolTip="換算後透明度低於此值（0～64）直接歸零清掉，避免邊緣留下看不見的幽靈像素。">
+                                <TextBlock Text="極淡殘影裁切 (Alpha &lt; )：" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button Content="-" Width="24" Padding="0,2" Click="BtnAlphaCutMinus_Click"/>
+                                    <TextBox x:Name="TxtAlphaCut" Width="46" Padding="5,3" Text="0" Margin="2,0"
+                                             HorizontalContentAlignment="Center"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             TextChanged="TextBox_Changed"/>
+                                    <Button Content="+" Width="24" Padding="0,2" Click="BtnAlphaCutPlus_Click"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock Text="換算後透明度低於此值（0～64）直接歸零清掉，避免邊緣留下看不見的幽靈像素。"
+                                       Visibility="{Binding IsChecked, ElementName=ChkShowHelp, Converter={StaticResource BoolToVis}}"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 局部框選與覆寫規則卡片 -->
+                    <Border Background="#222226" CornerRadius="6" Padding="12"
+                            BorderBrush="#333337" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="局部框選與覆寫規則" FontWeight="Bold" Margin="0,0,0,4"/>
+                            <TextBlock Text="右鍵拖曳拉框（Ctrl 可多框）→ 點下方建立規則後，上方數值就會切換成只調整該選區。"
+                                       Foreground="#9A9AA0" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                            <DockPanel Margin="0,0,0,8">
+                                <Button x:Name="BtnClearDraft" DockPanel.Dock="Right" Content="清空選框" Padding="8,3"
+                                        IsEnabled="False" Click="BtnClearDraft_Click"/>
+                                <TextBlock x:Name="TxtDraftInfo" Text="目前選取草稿：0 個矩形框"
+                                           VerticalAlignment="Center" Foreground="#4FC3F7"/>
+                            </DockPanel>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" x:Name="BtnAddOverrideRule"
+                                        Content="新增覆寫規則並編輯" Padding="6,5"
+                                        IsEnabled="False" Click="BtnAddOverrideRule_Click"/>
+                                <Button Grid.Column="2" x:Name="BtnAddProtectRule"
+                                        Content="設為保護區(不去暈)" Padding="6,5"
+                                        IsEnabled="False" Click="BtnAddProtectRule_Click"/>
+                            </Grid>
+
+                            <DockPanel Margin="0,0,0,6">
+                                <Button x:Name="BtnClearAllRules" DockPanel.Dock="Right" Content="全部清空"
+                                        Padding="8,2" IsEnabled="False" Click="BtnClearAllRules_Click"/>
+                                <TextBlock Text="已套用的局部規則：" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                            </DockPanel>
+
+                            <TextBlock x:Name="TxtNoRulesHint" Text="（尚未新增局部規則，目前整張套用全域設定）"
+                                       Foreground="#888888" FontSize="11" Margin="0,2,0,4"/>
+
+                            <ItemsControl x:Name="RulesItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#1A1A1E" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1"
+                                                CornerRadius="4" Padding="8" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                        <Button Content="編輯" Padding="6,1" Margin="0,0,4,0"
+                                                                Tag="{Binding Id}" Click="BtnEditRule_Click"/>
+                                                        <Button Content="標亮" Padding="6,1" Margin="0,0,4,0"
+                                                                Tag="{Binding Id}" Click="BtnHighlightRule_Click"/>
+                                                        <Button Content="刪除" Padding="6,1"
+                                                                Tag="{Binding Id}" Click="BtnDeleteRule_Click"/>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding Title}" FontWeight="Bold"
+                                                               Foreground="{Binding AccentBrush}" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding Summary}" Foreground="#B8B8BE"
+                                                           FontSize="11" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 右側：單張放大結果預覽 -->
+            <Border Grid.Column="2" Background="#222226" CornerRadius="6" Padding="8"
+                    BorderBrush="#333337" BorderThickness="1">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                        <TextBlock Text="去背結果預覽" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Button x:Name="BtnExportPng" DockPanel.Dock="Right" Content="匯出 PNG..." Margin="8,0,0,0"
+                                IsEnabled="False" Click="BtnExportPng_Click"/>
+                        <CheckBox x:Name="ChkShowGrid" DockPanel.Dock="Right" Content="分格線"
+                                  IsChecked="True" VerticalAlignment="Center" Margin="8,0,0,0"
+                                  Checked="ChkShowGrid_Changed" Unchecked="ChkShowGrid_Changed"/>
+                        <CheckBox x:Name="ChkCheckerBg" DockPanel.Dock="Right" Content="淺色棋盤格底"
+                                  IsChecked="True" VerticalAlignment="Center" Margin="8,0,0,0"
+                                  Checked="ChkCheckerBg_Changed" Unchecked="ChkCheckerBg_Changed"/>
+                        <TextBlock x:Name="TxtImgInfo" DockPanel.Dock="Right" Foreground="#AAAAAA" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                            <Button Content="適應" Padding="6,2" Margin="0,0,4,0" Click="BtnZoomFit_Click"/>
+                            <Button Content="-" Width="22" Padding="0,2" Margin="0,0,2,0" Click="BtnZoomOut_Click"/>
+                            <Button Content="+" Width="22" Padding="0,2" Margin="0,0,4,0" Click="BtnZoomIn_Click"/>
+                            <Button Content="1x" Padding="6,2" Margin="0,0,4,0" Click="BtnZoom1x_Click"/>
+                            <Button Content="2x" Padding="6,2" Margin="0,0,4,0" Click="BtnZoom2x_Click"/>
+                            <Button Content="4x" Padding="6,2" Margin="0,0,4,0" Click="BtnZoom4x_Click"/>
+                            <Button Content="8x" Padding="6,2" Margin="0,0,8,0" Click="BtnZoom8x_Click"/>
+                            <TextBlock x:Name="TxtZoom" Text="—" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        </StackPanel>
+                        <TextBlock Text="滾輪縮放 / 左鍵拖曳平移 / 右鍵拖曳框選 (Ctrl 複選)" Foreground="#88888E" FontSize="11"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <Border x:Name="PreviewBorder" Background="{StaticResource CheckerBrush}"
+                            CornerRadius="4" BorderBrush="#333337" BorderThickness="1" ClipToBounds="True">
+                        <Grid>
+                            <TextBlock x:Name="TxtEmptyHint"
+                                       Text="把 .png / .bmp 拖曳到這裡，或點上方「選擇圖片...」"
+                                       Foreground="#55555B" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsHitTestVisible="False"/>
+                            <ScrollViewer x:Name="PreviewScrollViewer"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto"
+                                          Padding="0"
+                                          SizeChanged="PreviewScrollViewer_SizeChanged"
+                                          PreviewMouseWheel="PreviewScrollViewer_PreviewMouseWheel"
+                                          PreviewMouseLeftButtonDown="PreviewScrollViewer_PreviewMouseLeftButtonDown"
+                                          PreviewMouseRightButtonDown="PreviewScrollViewer_PreviewMouseRightButtonDown"
+                                          PreviewMouseMove="PreviewScrollViewer_PreviewMouseMove"
+                                          PreviewMouseLeftButtonUp="PreviewScrollViewer_PreviewMouseLeftButtonUp"
+                                          PreviewMouseRightButtonUp="PreviewScrollViewer_PreviewMouseRightButtonUp"
+                                          LostMouseCapture="PreviewScrollViewer_LostMouseCapture">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent">
+                                    <Grid x:Name="PreviewStage" RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                        <Image x:Name="PreviewImage" Stretch="Fill"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        <Canvas x:Name="GridOverlay" IsHitTestVisible="False"/>
+                                        <Canvas x:Name="RulesOverlay" IsHitTestVisible="False"/>
+                                        <Canvas x:Name="SelectionOverlay" IsHitTestVisible="False"/>
+                                    </Grid>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- 底部狀態列 -->
+        <Border Grid.Row="2" x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6" Margin="0,10,0,0">
+            <TextBlock x:Name="TxtStatus" Text="請選擇或拖入要進行去背與去黑暈的圖檔（支援 .bmp / .png）。"
+                       Foreground="#81C784" TextWrapping="Wrap"/>
+        </Border>
+    </Grid>
+</UserControl>
