@@ -1,0 +1,207 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.FrameInspector.FrameInspectorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#222226" CornerRadius="6" Padding="10" Margin="0,0,0,10"
+                BorderBrush="#333337" BorderThickness="1">
+            <WrapPanel>
+                <CheckBox x:Name="ChkCompareMode" Content="雙欄並排對照" IsChecked="False"
+                          VerticalAlignment="Center" Margin="0,0,16,4"
+                          Checked="Option_Changed" Unchecked="Option_Changed"/>
+                <CheckBox x:Name="ChkSyncFrameId" Content="同步影格 ID" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,16,4"/>
+                <CheckBox x:Name="ChkShowCenter" Content="中心十字" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,12,4"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <CheckBox x:Name="ChkShowBdy" Content="bdy 受擊(藍)" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,12,4"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <CheckBox x:Name="ChkShowItr" Content="itr 攻擊(紅)" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,12,4"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <CheckBox x:Name="ChkShowPoints" Content="bp/w/c/o 點位" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,12,4"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <CheckBox x:Name="ChkShowLabels" Content="座標標籤" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,12,4"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <Button Content="重整圖檔快取" Padding="10,3" Click="BtnReloadImages_Click"/>
+            </WrapPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="ColSplitterSpace" Width="0"/>
+                <ColumnDefinition x:Name="ColSlotB" Width="0"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Slot A (主預覽 / 左對照) -->
+            <Border Grid.Column="0" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1"
+                    AllowDrop="True" PreviewDragOver="Slot_PreviewDragOver" PreviewDrop="SlotA_PreviewDrop">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="A 設定檔：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox Grid.Column="1" x:Name="TxtFilePathA" IsReadOnly="True" VerticalContentAlignment="Center"
+                                 Padding="5,3" Text="（將 .txt 拖入此區，或點右側開啟）"/>
+                        <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0" Click="BtnOpenTxtA_Click"/>
+                        <Button Grid.Column="3" Content="圖檔根目錄..." Margin="6,0,0,0" Click="BtnOpenRootA_Click"/>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="◀ 上格" Padding="8,3" Click="BtnPrevA_Click"/>
+                        <TextBox Grid.Column="1" x:Name="TxtJumpIdA" Width="56" Margin="4,0,4,0" Padding="5,3"
+                                 TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 KeyDown="TxtJumpIdA_KeyDown"/>
+                        <Button Grid.Column="2" Content="跳轉" Padding="8,3" Margin="0,0,4,0" Click="BtnJumpA_Click"/>
+                        <Button Grid.Column="3" Content="下格 ▶" Padding="8,3" Margin="0,0,8,0" Click="BtnNextA_Click"/>
+                        <Button Grid.Column="4" x:Name="BtnPlayA" Content="▶ 播放" Padding="8,3" Click="BtnPlayA_Click"/>
+                        <CheckBox Grid.Column="6" x:Name="ChkBlackKeyA" Content="去黑底 (#000000)" IsChecked="True"
+                                  VerticalAlignment="Center" Checked="SlotA_DisplayOptionChanged" Unchecked="SlotA_DisplayOptionChanged"/>
+                    </Grid>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="175"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <ListBox Grid.Column="0" x:Name="ListFramesA"
+                                 Background="#1A1A1A" Foreground="#E6E6E6" BorderBrush="#3F3F46" BorderThickness="1"
+                                 FontFamily="Consolas" FontSize="11.5"
+                                 SelectionChanged="ListFramesA_SelectionChanged"/>
+
+                        <Border Grid.Column="2" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4">
+                            <Viewbox Stretch="Uniform" Margin="10">
+                                <Grid x:Name="CanvasHostA" Width="90" Height="90" Background="#1B1B20">
+                                    <Image x:Name="ImgSpriteA" Stretch="Fill"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                    <Canvas x:Name="OverlayA" IsHitTestVisible="False"/>
+                                </Grid>
+                            </Viewbox>
+                        </Border>
+                    </Grid>
+
+                    <TextBlock Grid.Row="3" x:Name="TxtInfoA" Margin="0,8,0,0"
+                               Foreground="#B0B0B6" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap"
+                               Text="影格資訊：未載入檔案"/>
+                </Grid>
+            </Border>
+
+            <!-- Slot B (右側對照組) -->
+            <Border Grid.Column="2" x:Name="BorderSlotB" Background="#222226" CornerRadius="6" Padding="10"
+                    BorderBrush="#333337" BorderThickness="1"
+                    AllowDrop="True" PreviewDragOver="Slot_PreviewDragOver" PreviewDrop="SlotB_PreviewDrop">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="B 對照檔：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox Grid.Column="1" x:Name="TxtFilePathB" IsReadOnly="True" VerticalContentAlignment="Center"
+                                 Padding="5,3" Text="（將對照 .txt 拖入此區，或點右側開啟）"/>
+                        <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0" Click="BtnOpenTxtB_Click"/>
+                        <Button Grid.Column="3" Content="圖檔根目錄..." Margin="6,0,0,0" Click="BtnOpenRootB_Click"/>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="◀ 上格" Padding="8,3" Click="BtnPrevB_Click"/>
+                        <TextBox Grid.Column="1" x:Name="TxtJumpIdB" Width="56" Margin="4,0,4,0" Padding="5,3"
+                                 TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 KeyDown="TxtJumpIdB_KeyDown"/>
+                        <Button Grid.Column="2" Content="跳轉" Padding="8,3" Margin="0,0,4,0" Click="BtnJumpB_Click"/>
+                        <Button Grid.Column="3" Content="下格 ▶" Padding="8,3" Margin="0,0,8,0" Click="BtnNextB_Click"/>
+                        <Button Grid.Column="4" x:Name="BtnPlayB" Content="▶ 播放" Padding="8,3" Click="BtnPlayB_Click"/>
+                        <CheckBox Grid.Column="6" x:Name="ChkBlackKeyB" Content="去黑底 (#000000)" IsChecked="False"
+                                  VerticalAlignment="Center" Checked="SlotB_DisplayOptionChanged" Unchecked="SlotB_DisplayOptionChanged"/>
+                    </Grid>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="175"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <ListBox Grid.Column="0" x:Name="ListFramesB"
+                                 Background="#1A1A1A" Foreground="#E6E6E6" BorderBrush="#3F3F46" BorderThickness="1"
+                                 FontFamily="Consolas" FontSize="11.5"
+                                 SelectionChanged="ListFramesB_SelectionChanged"/>
+
+                        <Border Grid.Column="2" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4">
+                            <Viewbox Stretch="Uniform" Margin="10">
+                                <Grid x:Name="CanvasHostB" Width="90" Height="90" Background="#1B1B20">
+                                    <Image x:Name="ImgSpriteB" Stretch="Fill"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                    <Canvas x:Name="OverlayB" IsHitTestVisible="False"/>
+                                </Grid>
+                            </Viewbox>
+                        </Border>
+                    </Grid>
+
+                    <TextBlock Grid.Row="3" x:Name="TxtInfoB" Margin="0,8,0,0"
+                               Foreground="#B0B0B6" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap"
+                               Text="影格資訊：未載入檔案"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
+                <TextBlock x:Name="TxtStatus"
+                           Text="就緒：請將經典版或 LF2R 的 .txt 拖入預覽區，系統會自動嘗試定位同層／上層圖檔。"
+                           Foreground="#81C784" TextWrapping="Wrap"/>
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>
