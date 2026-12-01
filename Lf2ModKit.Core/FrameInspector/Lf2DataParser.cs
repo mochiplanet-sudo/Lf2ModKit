@@ -41,7 +41,8 @@ public sealed record Lf2Box(
     int? Arest = null,
     int? Vrest = null,
     int? Effect = null,
-    string? Extra = null
+    string? Extra = null,
+    IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null
 );
 
 public sealed record Lf2Point(
@@ -50,7 +51,8 @@ public sealed record Lf2Point(
     double Y,
     int? Kind = null,
     int? SubValue = null,
-    string? Label = null
+    string? Label = null,
+    IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null
 );
 
 public sealed record Lf2Frame(
@@ -70,7 +72,9 @@ public sealed record Lf2Frame(
     string? Sound,
     IReadOnlyList<Lf2Box> Bodies,
     IReadOnlyList<Lf2Box> Itrs,
-    IReadOnlyList<Lf2Point> Points
+    IReadOnlyList<Lf2Point> Points,
+    int StartLineIndex = -1,
+    int EndLineIndex = -1
 );
 
 public sealed record Lf2ParsedDocument(
@@ -104,6 +108,21 @@ public static class Lf2DataParser
     private static readonly HashSet<string> DoubleArgKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "catchingact", "caughtact"
+    };
+
+    private static readonly HashSet<string> BdyCoreKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kind", "x", "y", "w", "h"
+    };
+
+    private static readonly HashSet<string> ItrCoreKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kind", "x", "y", "w", "h", "dvx", "dvy", "fall", "injury", "bdefend", "arest", "vrest", "effect"
+    };
+
+    private static readonly HashSet<string> PointCoreKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kind", "x", "y"
     };
 
     public static Lf2ParsedDocument Parse(string text)
@@ -172,6 +191,7 @@ public static class Lf2DataParser
             Match fm = ClassicFrameStartRegex.Match(t);
             if (fm.Success)
             {
+                int startLine = i;
                 int id = int.Parse(fm.Groups[1].Value, CultureInfo.InvariantCulture);
                 string name = fm.Groups[2].Success ? fm.Groups[2].Value.Trim() : "-";
                 if (string.IsNullOrEmpty(name)) name = "-";
@@ -185,9 +205,10 @@ public static class Lf2DataParser
                     frameLines.Add(lines[i]);
                     i++;
                 }
+                int endLine = i < lines.Length ? i : lines.Length - 1;
                 i++;
 
-                frames.Add(ParseClassicFrame(id, name, displayName, frameLines));
+                frames.Add(ParseClassicFrame(id, name, displayName, frameLines, startLine, endLine));
                 continue;
             }
 
@@ -230,6 +251,7 @@ public static class Lf2DataParser
             Match fm = RemasterFrameStartRegex.Match(t);
             if (fm.Success)
             {
+                int startLine = i;
                 int id = int.Parse(fm.Groups[1].Value, CultureInfo.InvariantCulture);
                 string rawName = fm.Groups[2].Success ? fm.Groups[2].Value.Trim() : "-";
                 if (string.IsNullOrEmpty(rawName)) rawName = "-";
@@ -243,9 +265,10 @@ public static class Lf2DataParser
                     frameLines.Add(lines[i]);
                     i++;
                 }
+                int endLine = i < lines.Length ? i : lines.Length - 1;
                 i++;
 
-                frames.Add(ParseRemasteredFrame(id, rawName, displayName, frameLines, header));
+                frames.Add(ParseRemasteredFrame(id, rawName, displayName, frameLines, header, startLine, endLine));
                 continue;
             }
 
@@ -322,7 +345,13 @@ public static class Lf2DataParser
         return new Lf2BmpHeader(name, resized, defaultCx, defaultCy, sheets);
     }
 
-    private static Lf2Frame ParseClassicFrame(int id, string rawName, string displayName, List<string> lines)
+    private static Lf2Frame ParseClassicFrame(
+        int id,
+        string rawName,
+        string displayName,
+        List<string> lines,
+        int startLine,
+        int endLine)
     {
         var headerTokens = new List<string>();
         string? sound = null;
@@ -369,7 +398,7 @@ public static class Lf2DataParser
         }
 
         var hkv = ParseColonKeyValues(string.Join(' ', headerTokens));
-        return BuildFrame(id, rawName, displayName, hkv, defaultCx: 0, defaultCy: 0, sound, bodies, itrs, points);
+        return BuildFrame(id, rawName, displayName, hkv, defaultCx: 0, defaultCy: 0, sound, bodies, itrs, points, startLine, endLine);
     }
 
     private static Lf2Frame ParseRemasteredFrame(
@@ -377,7 +406,9 @@ public static class Lf2DataParser
         string rawName,
         string displayName,
         List<string> lines,
-        Lf2BmpHeader header)
+        Lf2BmpHeader header,
+        int startLine,
+        int endLine)
     {
         var headerLines = new List<string>();
         string? sound = null;
@@ -431,7 +462,7 @@ public static class Lf2DataParser
         }
 
         var hkv = ParseSpaceKeyValues(string.Join(' ', headerLines));
-        return BuildFrame(id, rawName, displayName, hkv, header.DefaultCenterX, header.DefaultCenterY, sound, bodies, itrs, points);
+        return BuildFrame(id, rawName, displayName, hkv, header.DefaultCenterX, header.DefaultCenterY, sound, bodies, itrs, points, startLine, endLine);
     }
 
     private static Lf2Frame BuildFrame(
@@ -444,7 +475,9 @@ public static class Lf2DataParser
         string? sound,
         List<Lf2Box> bodies,
         List<Lf2Box> itrs,
-        List<Lf2Point> points)
+        List<Lf2Point> points,
+        int startLine,
+        int endLine)
     {
         return new Lf2Frame(
             Id: id,
@@ -463,7 +496,9 @@ public static class Lf2DataParser
             Sound: sound,
             Bodies: bodies,
             Itrs: itrs,
-            Points: points
+            Points: points,
+            StartLineIndex: startLine,
+            EndLineIndex: endLine
         );
     }
 
@@ -482,7 +517,8 @@ public static class Lf2DataParser
                     X: GetInt(kv, "x", 0),
                     Y: GetInt(kv, "y", 0),
                     W: GetInt(kv, "w", 0),
-                    H: GetInt(kv, "h", 0)
+                    H: GetInt(kv, "h", 0),
+                    ExtraAttrs: CollectExtraAttrs(kv, BdyCoreKeys)
                 ));
                 break;
 
@@ -504,7 +540,8 @@ public static class Lf2DataParser
                     Arest: GetNullableInt(kv, "arest"),
                     Vrest: GetNullableInt(kv, "vrest"),
                     Effect: GetNullableInt(kv, "effect"),
-                    Extra: extra
+                    Extra: extra,
+                    ExtraAttrs: CollectExtraAttrs(kv, ItrCoreKeys)
                 ));
                 break;
 
@@ -513,7 +550,8 @@ public static class Lf2DataParser
                     Tag: "bp",
                     X: GetDouble(kv, "x", 0),
                     Y: GetDouble(kv, "y", 0),
-                    Label: "bp"
+                    Label: "bp",
+                    ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
                 ));
                 break;
 
@@ -525,7 +563,8 @@ public static class Lf2DataParser
                     Y: GetDouble(kv, "y", 0),
                     Kind: GetInt(kv, "kind", 1),
                     SubValue: wact,
-                    Label: wact.HasValue ? $"w:{wact}" : "w"
+                    Label: wact.HasValue ? $"w:{wact}" : "w",
+                    ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
                 ));
                 break;
 
@@ -536,7 +575,8 @@ public static class Lf2DataParser
                     X: GetDouble(kv, "x", 0),
                     Y: GetDouble(kv, "y", 0),
                     Kind: ckind,
-                    Label: $"c:k{ckind}"
+                    Label: $"c:k{ckind}",
+                    ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
                 ));
                 break;
 
@@ -548,10 +588,24 @@ public static class Lf2DataParser
                     Y: GetDouble(kv, "y", 0),
                     Kind: GetInt(kv, "kind", 1),
                     SubValue: oid,
-                    Label: oid.HasValue ? $"o:{oid}" : "o"
+                    Label: oid.HasValue ? $"o:{oid}" : "o",
+                    ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
                 ));
                 break;
         }
+    }
+
+    private static List<KeyValuePair<string, string>> CollectExtraAttrs(
+        Dictionary<string, List<string>> kv,
+        HashSet<string> excludedKeys)
+    {
+        var list = new List<KeyValuePair<string, string>>();
+        foreach (var pair in kv)
+        {
+            if (excludedKeys.Contains(pair.Key)) continue;
+            list.Add(new KeyValuePair<string, string>(pair.Key, string.Join(' ', pair.Value)));
+        }
+        return list;
     }
 
     private static Dictionary<string, List<string>> ParseColonKeyValues(string text)

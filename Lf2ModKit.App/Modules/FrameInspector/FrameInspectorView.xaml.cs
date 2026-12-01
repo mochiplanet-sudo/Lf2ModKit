@@ -21,6 +21,7 @@ public partial class FrameInspectorView : UserControl
 {
     private const double MinZoom = 0.1;
     private const double MaxZoom = 16.0;
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
     private static readonly Brush SuccessBg = CreateFrozenBrush(0x1B, 0x3A, 0x24);
     private static readonly Brush SuccessFg = CreateFrozenBrush(0x81, 0xC7, 0x84);
@@ -37,6 +38,20 @@ public partial class FrameInspectorView : UserControl
     private static readonly Brush WpBrush = CreateFrozenBrush(0xFF, 0xD7, 0x40);
     private static readonly Brush CpBrush = CreateFrozenBrush(0x00, 0xE5, 0xFF);
     private static readonly Brush OpBrush = CreateFrozenBrush(0xFF, 0x91, 0x00);
+    private static readonly Brush SelectedHighlightBrush = CreateFrozenBrush(0xFF, 0xFF, 0x8D);
+    private static readonly Brush HandleFillBrush = CreateFrozenBrush(0xFF, 0xFF, 0xFF);
+
+    private enum EditTargetKind { Center, Body, Itr, Point }
+    private enum DragOperation { None, MoveCenter, MoveBox, ResizeBox, MovePoint }
+
+    private sealed record EditTargetItem(
+        EditTargetKind Kind,
+        int Index,
+        string Label
+    )
+    {
+        public override string ToString() => Label;
+    }
 
     private sealed class SlotContext
     {
@@ -55,6 +70,8 @@ public partial class FrameInspectorView : UserControl
         public required TextBlock TxtInfo { get; init; }
 
         public string? LoadedTxtPath { get; set; }
+        public string? CurrentRawText { get; set; }
+        public bool IsDirty { get; set; }
         public string? SpriteRootDir { get; set; }
         public Lf2ParsedDocument? Document { get; set; }
         public Dictionary<int, int> FrameIndexById { get; } = new();
@@ -79,7 +96,21 @@ public partial class FrameInspectorView : UserControl
     private readonly Lf2SpriteSheetService _spriteService = new();
     private readonly SlotContext _slotA;
     private readonly SlotContext _slotB;
+    private readonly Stack<string> _undoStackA = new();
+
     private bool _isInitialized;
+    private bool _suppressEditorList;
+    private bool _suppressEditorFields;
+
+    // 畫布拖拉編輯狀態 (Slot A)
+    private DragOperation _dragOp = DragOperation.None;
+    private EditTargetItem? _activeDragTarget;
+    private Point _dragStartLogical;
+    private int _dragOrigX;
+    private int _dragOrigY;
+    private int _dragOrigW;
+    private int _dragOrigH;
+    private bool _dragSnapshotPushed;
 
     public FrameInspectorView()
     {
@@ -121,6 +152,7 @@ public partial class FrameInspectorView : UserControl
 
         _isInitialized = true;
         UpdateCompareLayout();
+        UpdateEditorLayout();
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
@@ -137,6 +169,18 @@ public partial class FrameInspectorView : UserControl
         return brush;
     }
 
+    private void EditMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitialized) return;
+        if (ChkEditMode.IsChecked == true)
+        {
+            StopPlayback(_slotA);
+        }
+        UpdateEditorLayout();
+        RefreshEditTargetList();
+        RenderCurrentFrame(_slotA);
+    }
+
     private void Option_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
@@ -151,6 +195,14 @@ public partial class FrameInspectorView : UserControl
         {
             RenderCurrentFrame(_slotB);
         }
+    }
+
+    private void UpdateEditorLayout()
+    {
+        bool edit = ChkEditMode.IsChecked == true;
+        ColEditorSpace.Width = edit ? new GridLength(10) : new GridLength(0);
+        ColEditor.Width = edit ? new GridLength(240) : new GridLength(0);
+        BorderEditor.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateCompareLayout()
@@ -267,8 +319,16 @@ public partial class FrameInspectorView : UserControl
             }
 
             slot.LoadedTxtPath = filePath;
+            slot.CurrentRawText = rawText;
+            slot.IsDirty = false;
             slot.Document = doc;
-            slot.TxtFilePath.Text = filePath;
+            UpdateSlotFilePathDisplay(slot);
+
+            if (slot == _slotA)
+            {
+                _undoStackA.Clear();
+                BtnUndo.IsEnabled = false;
+            }
 
             bool keepExistingRoot = slot.SpriteRootDir != null
                 && doc.Header.Sheets.Count > 0
@@ -279,19 +339,12 @@ public partial class FrameInspectorView : UserControl
                 slot.SpriteRootDir = _spriteService.TryAutoDetectRootDirectory(filePath, doc.Header);
             }
 
-            slot.FrameIndexById.Clear();
-            var entries = new List<FrameListEntry>(doc.Frames.Count);
-            for (int idx = 0; idx < doc.Frames.Count; idx++)
-            {
-                Lf2Frame f = doc.Frames[idx];
-                slot.FrameIndexById[f.Id] = idx;
-                entries.Add(new FrameListEntry(f.Id, $"{f.Id,3} {f.DisplayName} (p:{f.Pic})"));
-            }
+            PopulateFrameList(slot, selectIndex: 0);
 
-            slot.SuppressListSelection = true;
-            slot.ListFrames.ItemsSource = entries;
-            slot.ListFrames.SelectedIndex = 0;
-            slot.SuppressListSelection = false;
+            if (slot == _slotA)
+            {
+                RefreshEditTargetList();
+            }
 
             string? imgWarning = RenderCurrentFrame(slot);
             FitView(slot, includeOverlayBounds: false);
@@ -314,12 +367,42 @@ public partial class FrameInspectorView : UserControl
         }
     }
 
+    private static void PopulateFrameList(SlotContext slot, int selectIndex)
+    {
+        if (slot.Document == null) return;
+        slot.FrameIndexById.Clear();
+        var entries = new List<FrameListEntry>(slot.Document.Frames.Count);
+        for (int idx = 0; idx < slot.Document.Frames.Count; idx++)
+        {
+            Lf2Frame f = slot.Document.Frames[idx];
+            slot.FrameIndexById[f.Id] = idx;
+            entries.Add(new FrameListEntry(f.Id, $"{f.Id,3} {f.DisplayName} (p:{f.Pic})"));
+        }
+
+        slot.SuppressListSelection = true;
+        slot.ListFrames.ItemsSource = entries;
+        slot.ListFrames.SelectedIndex = Math.Clamp(selectIndex, 0, entries.Count - 1);
+        slot.SuppressListSelection = false;
+    }
+
+    private static void UpdateSlotFilePathDisplay(SlotContext slot)
+    {
+        if (slot.LoadedTxtPath == null) return;
+        slot.TxtFilePath.Text = slot.IsDirty ? $"*[已修改] {slot.LoadedTxtPath}" : slot.LoadedTxtPath;
+    }
+
     private void ListFramesA_SelectionChanged(object sender, SelectionChangedEventArgs e) => OnFrameSelected(_slotA, _slotB);
     private void ListFramesB_SelectionChanged(object sender, SelectionChangedEventArgs e) => OnFrameSelected(_slotB, _slotA);
 
     private void OnFrameSelected(SlotContext activeSlot, SlotContext otherSlot)
     {
         if (!_isInitialized || activeSlot.SuppressListSelection) return;
+
+        if (activeSlot == _slotA && ChkEditMode.IsChecked == true)
+        {
+            RefreshEditTargetList();
+        }
+
         string? imgWarning = RenderCurrentFrame(activeSlot);
         if (imgWarning != null)
         {
@@ -401,6 +484,11 @@ public partial class FrameInspectorView : UserControl
     private void TogglePlayback(SlotContext slot)
     {
         if (slot.Document == null) return;
+        if (slot == _slotA && ChkEditMode.IsChecked == true)
+        {
+            SetStatusError("編輯模式下不可播放動畫，請先取消勾選「編輯目前影格 (Slot A)」。");
+            return;
+        }
 
         if (slot.PlayTimer != null && slot.PlayTimer.IsEnabled)
         {
@@ -459,7 +547,7 @@ public partial class FrameInspectorView : UserControl
         slot.PlayTickCountdown = GetCurrentWaitTicks(slot);
     }
 
-    // === 縮放與平移控制 ===
+    // === 縮放、平移與編輯拖曳 ===
 
     private void ViewportA_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotA, e);
     private void ViewportB_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotB, e);
@@ -488,10 +576,22 @@ public partial class FrameInspectorView : UserControl
         e.Handled = true;
     }
 
-    private void ViewportA_MouseDown(object sender, MouseButtonEventArgs e) => HandleMouseDown(_slotA, e);
-    private void ViewportB_MouseDown(object sender, MouseButtonEventArgs e) => HandleMouseDown(_slotB, e);
+    private void ViewportA_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ChkEditMode.IsChecked == true &&
+            _slotA.Document != null &&
+            _slotA.ListFrames.SelectedIndex >= 0 &&
+            TryBeginCanvasDrag(_slotA, e))
+        {
+            return;
+        }
 
-    private static void HandleMouseDown(SlotContext slot, MouseButtonEventArgs e)
+        HandlePanMouseDown(_slotA, e);
+    }
+
+    private void ViewportB_MouseDown(object sender, MouseButtonEventArgs e) => HandlePanMouseDown(_slotB, e);
+
+    private static void HandlePanMouseDown(SlotContext slot, MouseButtonEventArgs e)
     {
         slot.IsPanning = true;
         slot.LastMousePos = e.GetPosition(slot.Viewport);
@@ -500,10 +600,20 @@ public partial class FrameInspectorView : UserControl
         e.Handled = true;
     }
 
-    private void ViewportA_MouseMove(object sender, MouseEventArgs e) => HandleMouseMove(_slotA, e);
-    private void ViewportB_MouseMove(object sender, MouseEventArgs e) => HandleMouseMove(_slotB, e);
+    private void ViewportA_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragOp != DragOperation.None)
+        {
+            ContinueCanvasDrag(_slotA, e);
+            return;
+        }
 
-    private static void HandleMouseMove(SlotContext slot, MouseEventArgs e)
+        HandlePanMouseMove(_slotA, e);
+    }
+
+    private void ViewportB_MouseMove(object sender, MouseEventArgs e) => HandlePanMouseMove(_slotB, e);
+
+    private static void HandlePanMouseMove(SlotContext slot, MouseEventArgs e)
     {
         if (!slot.IsPanning) return;
         Point cur = e.GetPosition(slot.Viewport);
@@ -514,10 +624,20 @@ public partial class FrameInspectorView : UserControl
         slot.PanTransform.Y += delta.Y;
     }
 
-    private void ViewportA_MouseUp(object sender, MouseButtonEventArgs e) => HandleMouseUp(_slotA);
-    private void ViewportB_MouseUp(object sender, MouseButtonEventArgs e) => HandleMouseUp(_slotB);
+    private void ViewportA_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_dragOp != DragOperation.None)
+        {
+            EndCanvasDrag(_slotA);
+            return;
+        }
 
-    private static void HandleMouseUp(SlotContext slot)
+        HandlePanMouseUp(_slotA);
+    }
+
+    private void ViewportB_MouseUp(object sender, MouseButtonEventArgs e) => HandlePanMouseUp(_slotB);
+
+    private static void HandlePanMouseUp(SlotContext slot)
     {
         if (!slot.IsPanning) return;
         slot.IsPanning = false;
@@ -527,6 +647,653 @@ public partial class FrameInspectorView : UserControl
             slot.Viewport.ReleaseMouseCapture();
         }
     }
+
+    private bool TryBeginCanvasDrag(SlotContext slot, MouseButtonEventArgs e)
+    {
+        if (slot.Document == null || slot.ListFrames.SelectedIndex < 0) return false;
+        Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
+        double scale = slot.CurrentDrawScale;
+        double totalZoom = Math.Max(0.1, scale * slot.ScaleTransform.ScaleX);
+        double tol = 8.0 / totalZoom;
+
+        Point overlayPos = e.GetPosition(slot.Overlay);
+        double lx = overlayPos.X / scale;
+        double ly = overlayPos.Y / scale;
+
+        EditTargetItem? hitTarget = null;
+        DragOperation hitOp = DragOperation.None;
+
+        // 1. 優先檢查目前選中框的右下角縮放控制點
+        if (ListEditTargets.SelectedItem is EditTargetItem curSel &&
+            (curSel.Kind == EditTargetKind.Body || curSel.Kind == EditTargetKind.Itr))
+        {
+            Lf2Box? selBox = curSel.Kind == EditTargetKind.Body
+                ? (curSel.Index < frame.Bodies.Count ? frame.Bodies[curSel.Index] : null)
+                : (curSel.Index < frame.Itrs.Count ? frame.Itrs[curSel.Index] : null);
+
+            if (selBox != null &&
+                Math.Abs(lx - (selBox.X + selBox.W)) <= tol &&
+                Math.Abs(ly - (selBox.Y + selBox.H)) <= tol)
+            {
+                hitTarget = curSel;
+                hitOp = DragOperation.ResizeBox;
+                _dragOrigX = selBox.X;
+                _dragOrigY = selBox.Y;
+                _dragOrigW = selBox.W;
+                _dragOrigH = selBox.H;
+            }
+        }
+
+        // 2. Center 十字圓點
+        if (hitOp == DragOperation.None &&
+            ChkShowCenter.IsChecked == true &&
+            Math.Abs(lx - frame.CenterX) <= tol &&
+            Math.Abs(ly - frame.CenterY) <= tol)
+        {
+            hitTarget = new EditTargetItem(EditTargetKind.Center, 0, string.Empty);
+            hitOp = DragOperation.MoveCenter;
+            _dragOrigX = frame.CenterX;
+            _dragOrigY = frame.CenterY;
+        }
+
+        // 3. Points (bp / w / c / o)
+        if (hitOp == DragOperation.None && ChkShowPoints.IsChecked == true)
+        {
+            for (int p = 0; p < frame.Points.Count; p++)
+            {
+                Lf2Point pt = frame.Points[p];
+                if (Math.Abs(lx - pt.X) <= tol && Math.Abs(ly - pt.Y) <= tol)
+                {
+                    hitTarget = new EditTargetItem(EditTargetKind.Point, p, string.Empty);
+                    hitOp = DragOperation.MovePoint;
+                    _dragOrigX = (int)Math.Round(pt.X);
+                    _dragOrigY = (int)Math.Round(pt.Y);
+                    break;
+                }
+            }
+        }
+
+        // 4. itr (優先) 與 bdy 框內部
+        if (hitOp == DragOperation.None && ChkShowItr.IsChecked == true)
+        {
+            for (int i = frame.Itrs.Count - 1; i >= 0; i--)
+            {
+                Lf2Box itr = frame.Itrs[i];
+                if (lx >= itr.X && lx <= itr.X + itr.W && ly >= itr.Y && ly <= itr.Y + itr.H)
+                {
+                    hitTarget = new EditTargetItem(EditTargetKind.Itr, i, string.Empty);
+                    hitOp = DragOperation.MoveBox;
+                    _dragOrigX = itr.X;
+                    _dragOrigY = itr.Y;
+                    _dragOrigW = itr.W;
+                    _dragOrigH = itr.H;
+                    break;
+                }
+            }
+        }
+
+        if (hitOp == DragOperation.None && ChkShowBdy.IsChecked == true)
+        {
+            for (int i = frame.Bodies.Count - 1; i >= 0; i--)
+            {
+                Lf2Box bdy = frame.Bodies[i];
+                if (lx >= bdy.X && lx <= bdy.X + bdy.W && ly >= bdy.Y && ly <= bdy.Y + bdy.H)
+                {
+                    hitTarget = new EditTargetItem(EditTargetKind.Body, i, string.Empty);
+                    hitOp = DragOperation.MoveBox;
+                    _dragOrigX = bdy.X;
+                    _dragOrigY = bdy.Y;
+                    _dragOrigW = bdy.W;
+                    _dragOrigH = bdy.H;
+                    break;
+                }
+            }
+        }
+
+        if (hitOp == DragOperation.None || hitTarget == null)
+            return false;
+
+        _dragOp = hitOp;
+        _activeDragTarget = hitTarget;
+        _dragStartLogical = new Point(lx, ly);
+        _dragSnapshotPushed = false;
+
+        SelectEditTarget(hitTarget.Kind, hitTarget.Index);
+        slot.Viewport.Cursor = hitOp == DragOperation.ResizeBox ? Cursors.SizeNWSE : Cursors.SizeAll;
+        slot.Viewport.CaptureMouse();
+        e.Handled = true;
+        return true;
+    }
+
+    private void ContinueCanvasDrag(SlotContext slot, MouseEventArgs e)
+    {
+        if (_dragOp == DragOperation.None || _activeDragTarget == null || slot.Document == null || slot.ListFrames.SelectedIndex < 0)
+            return;
+
+        double scale = slot.CurrentDrawScale;
+        Point overlayPos = e.GetPosition(slot.Overlay);
+        int dx = (int)Math.Round((overlayPos.X / scale) - _dragStartLogical.X);
+        int dy = (int)Math.Round((overlayPos.Y / scale) - _dragStartLogical.Y);
+
+        if (dx == 0 && dy == 0) return;
+
+        if (!_dragSnapshotPushed)
+        {
+            PushUndoSnapshot();
+            _dragSnapshotPushed = true;
+        }
+
+        Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
+        Lf2Frame? updated = null;
+
+        switch (_dragOp)
+        {
+            case DragOperation.MoveCenter:
+                updated = frame with { CenterX = _dragOrigX + dx, CenterY = _dragOrigY + dy };
+                break;
+
+            case DragOperation.MovePoint when _activeDragTarget.Index < frame.Points.Count:
+                var pts = frame.Points.ToList();
+                pts[_activeDragTarget.Index] = pts[_activeDragTarget.Index] with
+                {
+                    X = _dragOrigX + dx,
+                    Y = _dragOrigY + dy
+                };
+                updated = frame with { Points = pts };
+                break;
+
+            case DragOperation.MoveBox when _activeDragTarget.Kind == EditTargetKind.Body && _activeDragTarget.Index < frame.Bodies.Count:
+                var bdysMove = frame.Bodies.ToList();
+                bdysMove[_activeDragTarget.Index] = bdysMove[_activeDragTarget.Index] with
+                {
+                    X = _dragOrigX + dx,
+                    Y = _dragOrigY + dy
+                };
+                updated = frame with { Bodies = bdysMove };
+                break;
+
+            case DragOperation.ResizeBox when _activeDragTarget.Kind == EditTargetKind.Body && _activeDragTarget.Index < frame.Bodies.Count:
+                var bdysSize = frame.Bodies.ToList();
+                bdysSize[_activeDragTarget.Index] = bdysSize[_activeDragTarget.Index] with
+                {
+                    W = Math.Max(1, _dragOrigW + dx),
+                    H = Math.Max(1, _dragOrigH + dy)
+                };
+                updated = frame with { Bodies = bdysSize };
+                break;
+
+            case DragOperation.MoveBox when _activeDragTarget.Kind == EditTargetKind.Itr && _activeDragTarget.Index < frame.Itrs.Count:
+                var itrsMove = frame.Itrs.ToList();
+                itrsMove[_activeDragTarget.Index] = itrsMove[_activeDragTarget.Index] with
+                {
+                    X = _dragOrigX + dx,
+                    Y = _dragOrigY + dy
+                };
+                updated = frame with { Itrs = itrsMove };
+                break;
+
+            case DragOperation.ResizeBox when _activeDragTarget.Kind == EditTargetKind.Itr && _activeDragTarget.Index < frame.Itrs.Count:
+                var itrsSize = frame.Itrs.ToList();
+                itrsSize[_activeDragTarget.Index] = itrsSize[_activeDragTarget.Index] with
+                {
+                    W = Math.Max(1, _dragOrigW + dx),
+                    H = Math.Max(1, _dragOrigH + dy)
+                };
+                updated = frame with { Itrs = itrsSize };
+                break;
+        }
+
+        if (updated != null)
+        {
+            ApplyFrameMutation(updated, _activeDragTarget.Kind, _activeDragTarget.Index, pushUndo: false);
+        }
+    }
+
+    private void EndCanvasDrag(SlotContext slot)
+    {
+        _dragOp = DragOperation.None;
+        _activeDragTarget = null;
+        _dragSnapshotPushed = false;
+        slot.Viewport.Cursor = Cursors.Arrow;
+        if (slot.Viewport.IsMouseCaptured)
+        {
+            slot.Viewport.ReleaseMouseCapture();
+        }
+    }
+
+    // === 編輯面板操作 ===
+
+    private void RefreshEditTargetList(EditTargetKind? preserveKind = null, int preserveIndex = 0)
+    {
+        if (!_isInitialized) return;
+
+        _suppressEditorList = true;
+        var items = new List<EditTargetItem>();
+
+        if (_slotA.Document != null && _slotA.ListFrames.SelectedIndex >= 0)
+        {
+            Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+            items.Add(new EditTargetItem(EditTargetKind.Center, 0, $"Center ({f.CenterX}, {f.CenterY})"));
+
+            for (int i = 0; i < f.Bodies.Count; i++)
+            {
+                Lf2Box b = f.Bodies[i];
+                items.Add(new EditTargetItem(EditTargetKind.Body, i, $"bdy #{i + 1} ({b.X},{b.Y} {b.W}x{b.H})"));
+            }
+
+            for (int i = 0; i < f.Itrs.Count; i++)
+            {
+                Lf2Box itr = f.Itrs[i];
+                items.Add(new EditTargetItem(EditTargetKind.Itr, i, $"itr #{i + 1} k{itr.Kind} ({itr.X},{itr.Y} {itr.W}x{itr.H})"));
+            }
+
+            for (int i = 0; i < f.Points.Count; i++)
+            {
+                Lf2Point p = f.Points[i];
+                items.Add(new EditTargetItem(EditTargetKind.Point, i, $"{p.Label ?? p.Tag} ({Math.Round(p.X)}, {Math.Round(p.Y)})"));
+            }
+        }
+
+        ListEditTargets.ItemsSource = items;
+
+        int selIdx = 0;
+        if (preserveKind.HasValue)
+        {
+            int found = items.FindIndex(x => x.Kind == preserveKind.Value && x.Index == preserveIndex);
+            if (found >= 0) selIdx = found;
+        }
+
+        if (items.Count > 0)
+        {
+            ListEditTargets.SelectedIndex = selIdx;
+        }
+        _suppressEditorList = false;
+
+        LoadSelectedTargetIntoFields();
+    }
+
+    private void SelectEditTarget(EditTargetKind kind, int index)
+    {
+        if (ListEditTargets.ItemsSource is not List<EditTargetItem> items) return;
+        int idx = items.FindIndex(x => x.Kind == kind && x.Index == index);
+        if (idx >= 0 && ListEditTargets.SelectedIndex != idx)
+        {
+            ListEditTargets.SelectedIndex = idx;
+        }
+    }
+
+    private void ListEditTargets_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isInitialized || _suppressEditorList) return;
+        LoadSelectedTargetIntoFields();
+        RenderCurrentFrame(_slotA);
+    }
+
+    private void LoadSelectedTargetIntoFields()
+    {
+        _suppressEditorFields = true;
+
+        TxtEditX.Text = string.Empty;
+        TxtEditY.Text = string.Empty;
+        TxtEditW.Text = string.Empty;
+        TxtEditH.Text = string.Empty;
+        TxtEditKind.Text = string.Empty;
+        TxtEditInjury.Text = string.Empty;
+        TxtEditFall.Text = string.Empty;
+        TxtEditDvx.Text = string.Empty;
+        TxtEditDvy.Text = string.Empty;
+
+        bool enableXY = false;
+        bool enableWH = false;
+        bool enableKind = false;
+        bool enableItrAttrs = false;
+        bool canDelete = false;
+
+        if (_slotA.Document != null &&
+            _slotA.ListFrames.SelectedIndex >= 0 &&
+            ListEditTargets.SelectedItem is EditTargetItem item)
+        {
+            Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+            switch (item.Kind)
+            {
+                case EditTargetKind.Center:
+                    enableXY = true;
+                    TxtEditX.Text = f.CenterX.ToString(CultureInfo.InvariantCulture);
+                    TxtEditY.Text = f.CenterY.ToString(CultureInfo.InvariantCulture);
+                    break;
+
+                case EditTargetKind.Body when item.Index < f.Bodies.Count:
+                    Lf2Box b = f.Bodies[item.Index];
+                    enableXY = enableWH = enableKind = canDelete = true;
+                    TxtEditX.Text = b.X.ToString(CultureInfo.InvariantCulture);
+                    TxtEditY.Text = b.Y.ToString(CultureInfo.InvariantCulture);
+                    TxtEditW.Text = b.W.ToString(CultureInfo.InvariantCulture);
+                    TxtEditH.Text = b.H.ToString(CultureInfo.InvariantCulture);
+                    TxtEditKind.Text = b.Kind.ToString(CultureInfo.InvariantCulture);
+                    break;
+
+                case EditTargetKind.Itr when item.Index < f.Itrs.Count:
+                    Lf2Box itr = f.Itrs[item.Index];
+                    enableXY = enableWH = enableKind = enableItrAttrs = canDelete = true;
+                    TxtEditX.Text = itr.X.ToString(CultureInfo.InvariantCulture);
+                    TxtEditY.Text = itr.Y.ToString(CultureInfo.InvariantCulture);
+                    TxtEditW.Text = itr.W.ToString(CultureInfo.InvariantCulture);
+                    TxtEditH.Text = itr.H.ToString(CultureInfo.InvariantCulture);
+                    TxtEditKind.Text = itr.Kind.ToString(CultureInfo.InvariantCulture);
+                    TxtEditInjury.Text = (itr.Injury ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditFall.Text = (itr.Fall ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditDvx.Text = (itr.Dvx ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditDvy.Text = (itr.Dvy ?? 0).ToString(CultureInfo.InvariantCulture);
+                    break;
+
+                case EditTargetKind.Point when item.Index < f.Points.Count:
+                    Lf2Point p = f.Points[item.Index];
+                    enableXY = true;
+                    enableKind = p.Kind.HasValue;
+                    TxtEditX.Text = Math.Round(p.X).ToString(CultureInfo.InvariantCulture);
+                    TxtEditY.Text = Math.Round(p.Y).ToString(CultureInfo.InvariantCulture);
+                    if (p.Kind.HasValue) TxtEditKind.Text = p.Kind.Value.ToString(CultureInfo.InvariantCulture);
+                    break;
+            }
+        }
+
+        TxtEditX.IsEnabled = enableXY;
+        TxtEditY.IsEnabled = enableXY;
+        TxtEditW.IsEnabled = enableWH;
+        TxtEditH.IsEnabled = enableWH;
+        TxtEditKind.IsEnabled = enableKind;
+        TxtEditInjury.IsEnabled = enableItrAttrs;
+        TxtEditFall.IsEnabled = enableItrAttrs;
+        TxtEditDvx.IsEnabled = enableItrAttrs;
+        TxtEditDvy.IsEnabled = enableItrAttrs;
+        BtnDeleteTarget.IsEnabled = canDelete;
+
+        _suppressEditorFields = false;
+    }
+
+    private void EditField_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_isInitialized || _suppressEditorFields) return;
+        if (_slotA.Document == null || _slotA.ListFrames.SelectedIndex < 0) return;
+        if (ListEditTargets.SelectedItem is not EditTargetItem item) return;
+
+        if (!TryParseInt(TxtEditX.Text, out int x) || !TryParseInt(TxtEditY.Text, out int y))
+            return;
+
+        Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+        Lf2Frame? updated = null;
+
+        switch (item.Kind)
+        {
+            case EditTargetKind.Center:
+                if (f.CenterX == x && f.CenterY == y) return;
+                updated = f with { CenterX = x, CenterY = y };
+                break;
+
+            case EditTargetKind.Body when item.Index < f.Bodies.Count:
+                if (!TryParseInt(TxtEditW.Text, out int bw) || !TryParseInt(TxtEditH.Text, out int bh) ||
+                    !TryParseInt(TxtEditKind.Text, out int bk))
+                    return;
+                bw = Math.Max(1, bw);
+                bh = Math.Max(1, bh);
+
+                var bdys = f.Bodies.ToList();
+                Lf2Box oldB = bdys[item.Index];
+                if (oldB.X == x && oldB.Y == y && oldB.W == bw && oldB.H == bh && oldB.Kind == bk) return;
+                bdys[item.Index] = oldB with { Kind = bk, X = x, Y = y, W = bw, H = bh };
+                updated = f with { Bodies = bdys };
+                break;
+
+            case EditTargetKind.Itr when item.Index < f.Itrs.Count:
+                if (!TryParseInt(TxtEditW.Text, out int iw) || !TryParseInt(TxtEditH.Text, out int ih) ||
+                    !TryParseInt(TxtEditKind.Text, out int ik) ||
+                    !TryParseInt(TxtEditInjury.Text, out int inj) ||
+                    !TryParseInt(TxtEditFall.Text, out int fall) ||
+                    !TryParseInt(TxtEditDvx.Text, out int dvx) ||
+                    !TryParseInt(TxtEditDvy.Text, out int dvy))
+                    return;
+                iw = Math.Max(1, iw);
+                ih = Math.Max(1, ih);
+
+                var itrs = f.Itrs.ToList();
+                Lf2Box oldI = itrs[item.Index];
+                if (oldI.X == x && oldI.Y == y && oldI.W == iw && oldI.H == ih && oldI.Kind == ik &&
+                    (oldI.Injury ?? 0) == inj && (oldI.Fall ?? 0) == fall &&
+                    (oldI.Dvx ?? 0) == dvx && (oldI.Dvy ?? 0) == dvy)
+                    return;
+
+                itrs[item.Index] = oldI with
+                {
+                    Kind = ik,
+                    X = x,
+                    Y = y,
+                    W = iw,
+                    H = ih,
+                    Injury = inj == 0 ? null : inj,
+                    Fall = fall == 0 ? null : fall,
+                    Dvx = dvx == 0 ? null : dvx,
+                    Dvy = dvy == 0 ? null : dvy
+                };
+                updated = f with { Itrs = itrs };
+                break;
+
+            case EditTargetKind.Point when item.Index < f.Points.Count:
+                var pts = f.Points.ToList();
+                Lf2Point oldP = pts[item.Index];
+                int? newKind = oldP.Kind;
+                if (oldP.Kind.HasValue)
+                {
+                    if (!TryParseInt(TxtEditKind.Text, out int pk)) return;
+                    newKind = pk;
+                }
+                if ((int)Math.Round(oldP.X) == x && (int)Math.Round(oldP.Y) == y && oldP.Kind == newKind) return;
+                pts[item.Index] = oldP with { X = x, Y = y, Kind = newKind };
+                updated = f with { Points = pts };
+                break;
+        }
+
+        if (updated != null)
+        {
+            ApplyFrameMutation(updated, item.Kind, item.Index, pushUndo: true, keepEditorFieldsFocus: true);
+        }
+    }
+
+    private void BtnAddBdy_Click(object sender, RoutedEventArgs e)
+    {
+        if (_slotA.Document == null || _slotA.ListFrames.SelectedIndex < 0) return;
+        Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+        var bdys = f.Bodies.ToList();
+        bdys.Add(new Lf2Box(Kind: 0, X: Math.Max(0, f.CenterX - 18), Y: Math.Max(0, f.CenterY - 60), W: 36, H: 60));
+        Lf2Frame updated = f with { Bodies = bdys };
+        ApplyFrameMutation(updated, EditTargetKind.Body, bdys.Count - 1, pushUndo: true);
+    }
+
+    private void BtnAddItr_Click(object sender, RoutedEventArgs e)
+    {
+        if (_slotA.Document == null || _slotA.ListFrames.SelectedIndex < 0) return;
+        Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+        var itrs = f.Itrs.ToList();
+        itrs.Add(new Lf2Box(Kind: 0, X: f.CenterX, Y: Math.Max(0, f.CenterY - 50), W: 40, H: 30, Dvx: 5, Fall: 20, Bdefend: 16, Injury: 20));
+        Lf2Frame updated = f with { Itrs = itrs };
+        ApplyFrameMutation(updated, EditTargetKind.Itr, itrs.Count - 1, pushUndo: true);
+    }
+
+    private void BtnDeleteTarget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_slotA.Document == null || _slotA.ListFrames.SelectedIndex < 0) return;
+        if (ListEditTargets.SelectedItem is not EditTargetItem item) return;
+
+        Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+        Lf2Frame? updated = null;
+
+        if (item.Kind == EditTargetKind.Body && item.Index < f.Bodies.Count)
+        {
+            var bdys = f.Bodies.ToList();
+            bdys.RemoveAt(item.Index);
+            updated = f with { Bodies = bdys };
+        }
+        else if (item.Kind == EditTargetKind.Itr && item.Index < f.Itrs.Count)
+        {
+            var itrs = f.Itrs.ToList();
+            itrs.RemoveAt(item.Index);
+            updated = f with { Itrs = itrs };
+        }
+
+        if (updated != null)
+        {
+            ApplyFrameMutation(updated, EditTargetKind.Center, 0, pushUndo: true);
+        }
+    }
+
+    private void PushUndoSnapshot()
+    {
+        if (_slotA.CurrentRawText == null) return;
+        _undoStackA.Push(_slotA.CurrentRawText);
+        BtnUndo.IsEnabled = true;
+    }
+
+    private void BtnUndo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_undoStackA.Count == 0 || _slotA.Document == null) return;
+        int curFrameIdx = Math.Max(0, _slotA.ListFrames.SelectedIndex);
+
+        _slotA.CurrentRawText = _undoStackA.Pop();
+        _slotA.Document = Lf2DataParser.Parse(_slotA.CurrentRawText);
+        _slotA.IsDirty = _undoStackA.Count > 0;
+        BtnUndo.IsEnabled = _undoStackA.Count > 0;
+        UpdateSlotFilePathDisplay(_slotA);
+
+        PopulateFrameList(_slotA, curFrameIdx);
+        RefreshEditTargetList();
+        RenderCurrentFrame(_slotA);
+        SetStatusSuccess("已復原上一步編輯。");
+    }
+
+    private void ApplyFrameMutation(
+        Lf2Frame updatedFrame,
+        EditTargetKind selectKind,
+        int selectIndex,
+        bool pushUndo,
+        bool keepEditorFieldsFocus = false)
+    {
+        if (_slotA.Document == null || _slotA.CurrentRawText == null) return;
+        int curIdx = _slotA.ListFrames.SelectedIndex;
+        if (curIdx < 0) return;
+
+        try
+        {
+            if (pushUndo) PushUndoSnapshot();
+
+            string patchedText = Lf2FramePatcher.PatchFrame(_slotA.CurrentRawText, _slotA.Document, updatedFrame);
+            _slotA.CurrentRawText = patchedText;
+            _slotA.Document = Lf2DataParser.Parse(patchedText);
+            _slotA.IsDirty = true;
+            UpdateSlotFilePathDisplay(_slotA);
+
+            PopulateFrameList(_slotA, curIdx);
+            if (!keepEditorFieldsFocus)
+            {
+                RefreshEditTargetList(selectKind, selectIndex);
+            }
+            else
+            {
+                // 只更新清單項目顯示文字，避免覆蓋正在打字的 TextBox
+                UpdateTargetItemText(selectKind, selectIndex, updatedFrame);
+            }
+
+            RenderCurrentFrame(_slotA);
+        }
+        catch (Exception ex)
+        {
+            SetStatusError($"局部更新失敗：{ex.Message}");
+        }
+    }
+
+    private void UpdateTargetItemText(EditTargetKind kind, int index, Lf2Frame f)
+    {
+        if (ListEditTargets.ItemsSource is not List<EditTargetItem> items) return;
+        int listIdx = items.FindIndex(x => x.Kind == kind && x.Index == index);
+        if (listIdx < 0) return;
+
+        string newLabel = kind switch
+        {
+            EditTargetKind.Center => $"Center ({f.CenterX}, {f.CenterY})",
+            EditTargetKind.Body when index < f.Bodies.Count => $"bdy #{index + 1} ({f.Bodies[index].X},{f.Bodies[index].Y} {f.Bodies[index].W}x{f.Bodies[index].H})",
+            EditTargetKind.Itr when index < f.Itrs.Count => $"itr #{index + 1} k{f.Itrs[index].Kind} ({f.Itrs[index].X},{f.Itrs[index].Y} {f.Itrs[index].W}x{f.Itrs[index].H})",
+            EditTargetKind.Point when index < f.Points.Count => $"{f.Points[index].Label ?? f.Points[index].Tag} ({Math.Round(f.Points[index].X)}, {Math.Round(f.Points[index].Y)})",
+            _ => items[listIdx].Label
+        };
+
+        _suppressEditorList = true;
+        items[listIdx] = items[listIdx] with { Label = newLabel };
+        ListEditTargets.Items.Refresh();
+        _suppressEditorList = false;
+    }
+
+    private void BtnSaveTxt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_slotA.CurrentRawText == null)
+        {
+            SetStatusError("Slot A 尚未載入任何檔案。");
+            return;
+        }
+
+        if (_slotA.LoadedTxtPath == null)
+        {
+            BtnSaveAsTxt_Click(sender, e);
+            return;
+        }
+
+        try
+        {
+            File.WriteAllText(_slotA.LoadedTxtPath, _slotA.CurrentRawText, Utf8NoBom);
+            _slotA.IsDirty = false;
+            UpdateSlotFilePathDisplay(_slotA);
+            SetStatusSuccess($"已儲存變更至：{_slotA.LoadedTxtPath}");
+        }
+        catch (Exception ex)
+        {
+            SetStatusError($"儲存失敗：{ex.Message}");
+        }
+    }
+
+    private void BtnSaveAsTxt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_slotA.CurrentRawText == null)
+        {
+            SetStatusError("Slot A 尚未載入任何檔案。");
+            return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = "另存修改後的設定檔 (.txt)",
+            Filter = "LF2 文字設定檔 (*.txt)|*.txt|所有檔案 (*.*)|*.*",
+            FileName = _slotA.LoadedTxtPath != null ? Path.GetFileName(_slotA.LoadedTxtPath) : "edited.txt",
+            InitialDirectory = _slotA.LoadedTxtPath != null ? Path.GetDirectoryName(_slotA.LoadedTxtPath) : null
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                File.WriteAllText(dlg.FileName, _slotA.CurrentRawText, Utf8NoBom);
+                _slotA.LoadedTxtPath = dlg.FileName;
+                _slotA.IsDirty = false;
+                UpdateSlotFilePathDisplay(_slotA);
+                SetStatusSuccess($"已另存至：{dlg.FileName}");
+            }
+            catch (Exception ex)
+            {
+                SetStatusError($"另存失敗：{ex.Message}");
+            }
+        }
+    }
+
+    private static bool TryParseInt(string raw, out int val) =>
+        int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out val);
+
+    // === 視角按鈕 ===
 
     private void BtnZoomOutA_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotA, 1.0 / 1.25);
     private void BtnZoomInA_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotA, 1.25);
@@ -700,7 +1467,11 @@ public partial class FrameInspectorView : UserControl
         slot.Overlay.Width = hostW;
         slot.Overlay.Height = hostH;
 
-        DrawOverlay(slot.Overlay, frame, hostW, hostH, drawScale);
+        EditTargetItem? selectedEdit = (slot == _slotA && ChkEditMode.IsChecked == true)
+            ? ListEditTargets.SelectedItem as EditTargetItem
+            : null;
+
+        DrawOverlay(slot.Overlay, frame, hostW, hostH, drawScale, selectedEdit);
 
         var info = new StringBuilder();
         info.Append($"f{frame.Id} [{frame.DisplayName}] | pic:{frame.Pic} state:{frame.State} wait:{frame.Wait} next:{frame.Next}");
@@ -719,7 +1490,13 @@ public partial class FrameInspectorView : UserControl
         return imgWarning;
     }
 
-    private void DrawOverlay(Canvas canvas, Lf2Frame frame, int hostW, int hostH, double scale)
+    private void DrawOverlay(
+        Canvas canvas,
+        Lf2Frame frame,
+        int hostW,
+        int hostH,
+        double scale,
+        EditTargetItem? selectedEdit)
     {
         double stroke = Math.Max(1.2, scale * 0.65);
         double fontSize = Math.Max(8.0, scale * 4.5);
@@ -736,19 +1513,27 @@ public partial class FrameInspectorView : UserControl
 
         if (ChkShowBdy.IsChecked == true)
         {
-            foreach (Lf2Box b in frame.Bodies)
+            for (int i = 0; i < frame.Bodies.Count; i++)
             {
+                Lf2Box b = frame.Bodies[i];
+                bool isSel = selectedEdit?.Kind == EditTargetKind.Body && selectedEdit.Index == i;
+
                 var rect = new Rectangle
                 {
                     Width = Math.Max(1, b.W * scale),
                     Height = Math.Max(1, b.H * scale),
-                    Stroke = BdyStrokeBrush,
+                    Stroke = isSel ? SelectedHighlightBrush : BdyStrokeBrush,
                     Fill = BdyFillBrush,
-                    StrokeThickness = stroke
+                    StrokeThickness = isSel ? stroke * 1.6 : stroke
                 };
                 Canvas.SetLeft(rect, b.X * scale);
                 Canvas.SetTop(rect, b.Y * scale);
                 canvas.Children.Add(rect);
+
+                if (isSel)
+                {
+                    DrawResizeHandle(canvas, (b.X + b.W) * scale, (b.Y + b.H) * scale, scale);
+                }
 
                 if (showLabels)
                 {
@@ -759,19 +1544,27 @@ public partial class FrameInspectorView : UserControl
 
         if (ChkShowItr.IsChecked == true)
         {
-            foreach (Lf2Box itr in frame.Itrs)
+            for (int i = 0; i < frame.Itrs.Count; i++)
             {
+                Lf2Box itr = frame.Itrs[i];
+                bool isSel = selectedEdit?.Kind == EditTargetKind.Itr && selectedEdit.Index == i;
+
                 var rect = new Rectangle
                 {
                     Width = Math.Max(1, itr.W * scale),
                     Height = Math.Max(1, itr.H * scale),
-                    Stroke = ItrStrokeBrush,
+                    Stroke = isSel ? SelectedHighlightBrush : ItrStrokeBrush,
                     Fill = ItrFillBrush,
-                    StrokeThickness = stroke
+                    StrokeThickness = isSel ? stroke * 1.6 : stroke
                 };
                 Canvas.SetLeft(rect, itr.X * scale);
                 Canvas.SetTop(rect, itr.Y * scale);
                 canvas.Children.Add(rect);
+
+                if (isSel)
+                {
+                    DrawResizeHandle(canvas, (itr.X + itr.W) * scale, (itr.Y + itr.H) * scale, scale);
+                }
 
                 if (showLabels)
                 {
@@ -785,31 +1578,32 @@ public partial class FrameInspectorView : UserControl
         {
             double cx = frame.CenterX * scale;
             double cy = frame.CenterY * scale;
+            bool isSel = selectedEdit?.Kind == EditTargetKind.Center;
 
             var hLine = new Line
             {
                 X1 = 0, Y1 = cy, X2 = hostW, Y2 = cy,
-                Stroke = CenterLineBrush,
+                Stroke = isSel ? SelectedHighlightBrush : CenterLineBrush,
                 StrokeThickness = stroke,
                 StrokeDashArray = new DoubleCollection { 4, 3 }
             };
             var vLine = new Line
             {
                 X1 = cx, Y1 = 0, X2 = cx, Y2 = hostH,
-                Stroke = CenterLineBrush,
+                Stroke = isSel ? SelectedHighlightBrush : CenterLineBrush,
                 StrokeThickness = stroke,
                 StrokeDashArray = new DoubleCollection { 4, 3 }
             };
             canvas.Children.Add(hLine);
             canvas.Children.Add(vLine);
 
-            double r = Math.Max(2.5, scale * 1.6);
+            double r = Math.Max(2.5, scale * (isSel ? 2.2 : 1.6));
             var dot = new Ellipse
             {
                 Width = r * 2,
                 Height = r * 2,
-                Stroke = CenterLineBrush,
-                StrokeThickness = stroke
+                Stroke = isSel ? SelectedHighlightBrush : CenterLineBrush,
+                StrokeThickness = stroke * 1.2
             };
             Canvas.SetLeft(dot, cx - r);
             Canvas.SetTop(dot, cy - r);
@@ -823,9 +1617,11 @@ public partial class FrameInspectorView : UserControl
 
         if (ChkShowPoints.IsChecked == true)
         {
-            double r = Math.Max(2.5, scale * 1.5);
-            foreach (Lf2Point p in frame.Points)
+            for (int i = 0; i < frame.Points.Count; i++)
             {
+                Lf2Point p = frame.Points[i];
+                bool isSel = selectedEdit?.Kind == EditTargetKind.Point && selectedEdit.Index == i;
+
                 Brush brush = p.Tag switch
                 {
                     "bp" => BpBrush,
@@ -835,6 +1631,7 @@ public partial class FrameInspectorView : UserControl
                     _ => WpBrush
                 };
 
+                double r = Math.Max(2.5, scale * (isSel ? 2.1 : 1.5));
                 double px = p.X * scale;
                 double py = p.Y * scale;
 
@@ -842,7 +1639,9 @@ public partial class FrameInspectorView : UserControl
                 {
                     Width = r * 2,
                     Height = r * 2,
-                    Fill = brush
+                    Fill = brush,
+                    Stroke = isSel ? SelectedHighlightBrush : null,
+                    StrokeThickness = isSel ? stroke * 1.4 : 0
                 };
                 Canvas.SetLeft(marker, px - r);
                 Canvas.SetTop(marker, py - r);
@@ -854,6 +1653,22 @@ public partial class FrameInspectorView : UserControl
                 }
             }
         }
+    }
+
+    private static void DrawResizeHandle(Canvas canvas, double rightX, double bottomY, double scale)
+    {
+        double size = Math.Max(6.0, scale * 3.0);
+        var handle = new Rectangle
+        {
+            Width = size,
+            Height = size,
+            Fill = HandleFillBrush,
+            Stroke = SelectedHighlightBrush,
+            StrokeThickness = Math.Max(1.0, scale * 0.4)
+        };
+        Canvas.SetLeft(handle, rightX - size / 2.0);
+        Canvas.SetTop(handle, bottomY - size / 2.0);
+        canvas.Children.Add(handle);
     }
 
     private static void AddLabel(Canvas canvas, string text, double x, double y, Brush color, double fontSize)
