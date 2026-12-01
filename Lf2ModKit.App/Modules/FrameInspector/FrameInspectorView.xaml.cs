@@ -208,8 +208,11 @@ public partial class FrameInspectorView : UserControl
         {
             slot.SpriteRootDir = path;
             _spriteService.ClearCache();
-            RenderCurrentFrame(slot);
-            SetStatusSuccess($"Slot {slot.SlotTag} 已設定圖檔根目錄：{path}");
+            string? imgWarning = RenderCurrentFrame(slot);
+            if (imgWarning == null)
+                SetStatusSuccess($"Slot {slot.SlotTag} 已設定圖檔根目錄：{path}");
+            else
+                SetStatusError($"Slot {slot.SlotTag} 已設定圖檔根目錄：{path}，但目前影格仍找不到對應圖檔（{imgWarning}）。");
         }
     }
 
@@ -245,8 +248,11 @@ public partial class FrameInspectorView : UserControl
         {
             slot.SpriteRootDir = dlg.FolderName;
             _spriteService.ClearCache();
-            RenderCurrentFrame(slot);
-            SetStatusSuccess($"Slot {slot.SlotTag} 圖檔根目錄已設為：{dlg.FolderName}");
+            string? imgWarning = RenderCurrentFrame(slot);
+            if (imgWarning == null)
+                SetStatusSuccess($"Slot {slot.SlotTag} 圖檔根目錄已設為：{dlg.FolderName}");
+            else
+                SetStatusError($"Slot {slot.SlotTag} 圖檔根目錄已設為：{dlg.FolderName}，但目前影格仍找不到對應圖檔（{imgWarning}）。");
         }
     }
 
@@ -268,10 +274,13 @@ public partial class FrameInspectorView : UserControl
             slot.Document = doc;
             slot.TxtFilePath.Text = filePath;
 
-            string? detectedRoot = _spriteService.TryAutoDetectRootDirectory(filePath, doc.Header);
-            if (detectedRoot != null)
+            bool keepExistingRoot = slot.SpriteRootDir != null
+                && doc.Header.Sheets.Count > 0
+                && Lf2SpriteSheetService.ResolveSheetFilePath(slot.SpriteRootDir, doc.Header.Sheets[0].Path) != null;
+
+            if (!keepExistingRoot)
             {
-                slot.SpriteRootDir = detectedRoot;
+                slot.SpriteRootDir = _spriteService.TryAutoDetectRootDirectory(filePath, doc.Header);
             }
 
             slot.SuppressBlackKeyChanged = true;
@@ -293,13 +302,21 @@ public partial class FrameInspectorView : UserControl
             slot.SuppressListSelection = false;
 
             RenderCurrentFrame(slot);
+            string? imgWarning = RenderCurrentFrame(slot);
             FitView(slot, includeOverlayBounds: false);
 
             string fmtName = doc.Format == Lf2DataFormat.Remastered ? "LF2R 新版" : "經典舊版";
-            string rootHint = slot.SpriteRootDir != null
-                ? $"圖檔根目錄：{slot.SpriteRootDir}"
-                : "未自動找到對應圖檔，請點「圖檔根目錄...」指定";
-            SetStatusSuccess($"Slot {slot.SlotTag} 已載入 [{fmtName}] {doc.Header.Name}（共 {doc.Frames.Count} 格）。{rootHint}");
+            string firstSheetPath = doc.Header.Sheets.Count > 0 ? doc.Header.Sheets[0].Path : "（無圖集定義）";
+
+            if (imgWarning != null)
+            {
+                string cleanWarn = imgWarning.Replace("（請確認圖檔根目錄）", string.Empty);
+                SetStatusError($"Slot {slot.SlotTag} 已載入 [{fmtName}] {doc.Header.Name}（共 {doc.Frames.Count} 格）。{cleanWarn}，請點「圖檔根目錄...」依此路徑設定圖檔目錄。");
+            }
+            else
+            {
+                SetStatusError($"Slot {slot.SlotTag} 已載入 [{fmtName}] {doc.Header.Name}（共 {doc.Frames.Count} 格）。圖檔路徑：{firstSheetPath}，請確認是否需重設「圖檔根目錄...」（目前推測目錄：{slot.SpriteRootDir}）");
+            }
         }
         catch (Exception ex)
         {
@@ -313,7 +330,12 @@ public partial class FrameInspectorView : UserControl
     private void OnFrameSelected(SlotContext activeSlot, SlotContext otherSlot)
     {
         if (!_isInitialized || activeSlot.SuppressListSelection) return;
-        RenderCurrentFrame(activeSlot);
+        string? imgWarning = RenderCurrentFrame(activeSlot);
+        if (imgWarning != null)
+        {
+            string cleanWarn = imgWarning.Replace("（請確認圖檔根目錄）", string.Empty);
+            SetStatusError($"Slot {activeSlot.SlotTag} 目前影格{cleanWarn}，請確認「圖檔根目錄...」或檔案是否齊全。");
+        }
 
         if (ChkCompareMode.IsChecked == true &&
             ChkSyncFrameId.IsChecked == true &&
@@ -648,14 +670,14 @@ public partial class FrameInspectorView : UserControl
 
     // === 繪製影格與判定框 ===
 
-    private void RenderCurrentFrame(SlotContext slot)
+    private string? RenderCurrentFrame(SlotContext slot)
     {
         slot.Overlay.Children.Clear();
 
         if (slot.Document == null || slot.ListFrames.SelectedIndex < 0)
         {
             slot.ImgSprite.Source = null;
-            return;
+            return null;
         }
 
         Lf2ParsedDocument doc = slot.Document;
@@ -717,12 +739,9 @@ public partial class FrameInspectorView : UserControl
             string itrSummary = string.Join("; ", frame.Itrs.Select(i => $"k{i.Kind}({i.X},{i.Y},{i.W}x{i.H} inj:{i.Injury ?? 0})"));
             info.Append($" | itr:[{itrSummary}]");
         }
-        if (imgWarning != null)
-        {
-            info.Append($"\n[圖檔] {imgWarning}");
-        }
 
         slot.TxtInfo.Text = info.ToString();
+        return imgWarning;
     }
 
     private void DrawOverlay(Canvas canvas, Lf2Frame frame, int hostW, int hostH, double scale)
