@@ -28,6 +28,9 @@ public partial class FrameInspectorView : UserControl
     private static readonly Brush ErrorBg = CreateFrozenBrush(0x3E, 0x1A, 0x1E);
     private static readonly Brush ErrorFg = CreateFrozenBrush(0xFF, 0x8A, 0x80);
 
+    private static readonly Brush ActiveBtnBg = CreateFrozenBrush(0x3A, 0x3A, 0x46);
+    private static readonly Brush ActiveBtnBorder = CreateFrozenBrush(0x56, 0x9C, 0xD6);
+
     private static readonly Brush BorderGridBrush = CreateFrozenBrush(0x33, 0x33, 0x3D);
     private static readonly Brush CenterLineBrush = CreateFrozenBrush(0x69, 0xF0, 0xAE);
     private static readonly Brush BdyStrokeBrush = CreateFrozenBrush(0x4F, 0xC3, 0xF7);
@@ -42,7 +45,23 @@ public partial class FrameInspectorView : UserControl
     private static readonly Brush HandleFillBrush = CreateFrozenBrush(0xFF, 0xFF, 0xFF);
 
     private enum EditTargetKind { Center, Body, Itr, Point }
-    private enum DragOperation { None, MoveCenter, MoveBox, ResizeBox, MovePoint }
+    private enum CanvasToolMode { SelectAndEdit, DrawNewBdy, DrawNewItr }
+    private enum DragOperation
+    {
+        None,
+        MoveCenter,
+        MovePoint,
+        MoveBox,
+        ResizeLeft,
+        ResizeRight,
+        ResizeTop,
+        ResizeBottom,
+        ResizeTopLeft,
+        ResizeTopRight,
+        ResizeBottomLeft,
+        ResizeBottomRight,
+        DrawNewBox
+    }
 
     private sealed record EditTargetItem(
         EditTargetKind Kind,
@@ -86,6 +105,9 @@ public partial class FrameInspectorView : UserControl
 
         public DispatcherTimer? PlayTimer { get; set; }
         public int PlayTickCountdown { get; set; }
+        public int PlayAnchorIndex { get; set; }
+        public string PlayAnchorActionName { get; set; } = "-";
+        public bool PlayUsedNextChain { get; set; }
     }
 
     private sealed record FrameListEntry(int Id, string Text)
@@ -102,7 +124,7 @@ public partial class FrameInspectorView : UserControl
     private bool _suppressEditorList;
     private bool _suppressEditorFields;
 
-    // 畫布拖拉編輯狀態 (Slot A)
+    private CanvasToolMode _toolMode = CanvasToolMode.SelectAndEdit;
     private DragOperation _dragOp = DragOperation.None;
     private EditTargetItem? _activeDragTarget;
     private Point _dragStartLogical;
@@ -111,6 +133,12 @@ public partial class FrameInspectorView : UserControl
     private int _dragOrigW;
     private int _dragOrigH;
     private bool _dragSnapshotPushed;
+    private Lf2Frame? _pendingDraggedFrame;
+
+    private int _drawStartX;
+    private int _drawStartY;
+    private int _drawCurX;
+    private int _drawCurY;
 
     public FrameInspectorView()
     {
@@ -153,6 +181,7 @@ public partial class FrameInspectorView : UserControl
         _isInitialized = true;
         UpdateCompareLayout();
         UpdateEditorLayout();
+        UpdateToolModeVisuals();
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
@@ -172,13 +201,68 @@ public partial class FrameInspectorView : UserControl
     private void EditMode_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
-        if (ChkEditMode.IsChecked == true)
+        bool editing = ChkEditMode.IsChecked == true;
+        if (editing)
         {
             StopPlayback(_slotA);
+            SetStatusSuccess("已進入編輯模式：可拖曳框線／邊角，或切換「手拉 bdy / itr」在圖上拉新框。");
         }
+        else
+        {
+            _toolMode = CanvasToolMode.SelectAndEdit;
+            UpdateToolModeVisuals();
+            _slotA.Viewport.Cursor = Cursors.Arrow;
+            SetStatusSuccess("已退出編輯模式，可正常播放動畫與拖曳平移。");
+        }
+
         UpdateEditorLayout();
         RefreshEditTargetList();
-        RenderCurrentFrame(_slotA);
+        RedrawOverlayOnly(_slotA);
+    }
+
+    private void BtnModeSelect_Click(object sender, RoutedEventArgs e)
+    {
+        _toolMode = CanvasToolMode.SelectAndEdit;
+        UpdateToolModeVisuals();
+        _slotA.Viewport.Cursor = Cursors.Arrow;
+    }
+
+    private void BtnModeDrawBdy_Click(object sender, RoutedEventArgs e)
+    {
+        _toolMode = CanvasToolMode.DrawNewBdy;
+        UpdateToolModeVisuals();
+        _slotA.Viewport.Cursor = Cursors.Cross;
+        SetStatusSuccess("手拉新 bdy 模式：在預覽畫面上按住左鍵拖曳拉出矩形。");
+    }
+
+    private void BtnModeDrawItr_Click(object sender, RoutedEventArgs e)
+    {
+        _toolMode = CanvasToolMode.DrawNewItr;
+        UpdateToolModeVisuals();
+        _slotA.Viewport.Cursor = Cursors.Cross;
+        SetStatusSuccess("手拉新 itr 模式：在預覽畫面上按住左鍵拖曳拉出矩形。");
+    }
+
+    private void UpdateToolModeVisuals()
+    {
+        if (!_isInitialized) return;
+
+        BtnModeSelect.ClearValue(BackgroundProperty);
+        BtnModeSelect.ClearValue(BorderBrushProperty);
+        BtnModeDrawBdy.ClearValue(BackgroundProperty);
+        BtnModeDrawBdy.ClearValue(BorderBrushProperty);
+        BtnModeDrawItr.ClearValue(BackgroundProperty);
+        BtnModeDrawItr.ClearValue(BorderBrushProperty);
+
+        Button active = _toolMode switch
+        {
+            CanvasToolMode.DrawNewBdy => BtnModeDrawBdy,
+            CanvasToolMode.DrawNewItr => BtnModeDrawItr,
+            _ => BtnModeSelect
+        };
+
+        active.Background = ActiveBtnBg;
+        active.BorderBrush = ActiveBtnBorder;
     }
 
     private void Option_Changed(object sender, RoutedEventArgs e)
@@ -190,10 +274,10 @@ public partial class FrameInspectorView : UserControl
     private void OverlayOption_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
-        RenderCurrentFrame(_slotA);
+        RedrawOverlayOnly(_slotA);
         if (ChkCompareMode.IsChecked == true)
         {
-            RenderCurrentFrame(_slotB);
+            RedrawOverlayOnly(_slotB);
         }
     }
 
@@ -201,13 +285,14 @@ public partial class FrameInspectorView : UserControl
     {
         bool edit = ChkEditMode.IsChecked == true;
         ColEditorSpace.Width = edit ? new GridLength(10) : new GridLength(0);
-        ColEditor.Width = edit ? new GridLength(240) : new GridLength(0);
+        ColEditor.Width = edit ? new GridLength(245) : new GridLength(0);
         BorderEditor.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateCompareLayout()
     {
         bool compare = ChkCompareMode.IsChecked == true;
+        ChkSyncFrameId.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
         ColSplitterSpace.Width = compare ? new GridLength(10) : new GridLength(0);
         ColSlotB.Width = compare ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         BorderSlotB.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
@@ -483,7 +568,7 @@ public partial class FrameInspectorView : UserControl
 
     private void TogglePlayback(SlotContext slot)
     {
-        if (slot.Document == null) return;
+        if (slot.Document == null || slot.Document.Frames.Count == 0) return;
         if (slot == _slotA && ChkEditMode.IsChecked == true)
         {
             SetStatusError("編輯模式下不可播放動畫，請先取消勾選「編輯目前影格 (Slot A)」。");
@@ -502,9 +587,16 @@ public partial class FrameInspectorView : UserControl
             slot.PlayTimer.Tick += (_, _) => OnPlayTick(slot);
         }
 
+        int curIdx = Math.Max(0, slot.ListFrames.SelectedIndex);
+        Lf2Frame anchor = slot.Document.Frames[curIdx];
+        slot.PlayAnchorIndex = curIdx;
+        slot.PlayAnchorActionName = anchor.DisplayName;
+        slot.PlayUsedNextChain = false;
+
         slot.PlayTickCountdown = GetCurrentWaitTicks(slot);
         slot.BtnPlay.Content = "■ 停止";
         slot.PlayTimer.Start();
+        SetStatusSuccess($"Slot {slot.SlotTag} 播放中：起點 f{anchor.Id} [{anchor.DisplayName}]");
     }
 
     private void StopPlayback(SlotContext slot)
@@ -534,12 +626,37 @@ public partial class FrameInspectorView : UserControl
         slot.PlayTickCountdown--;
         if (slot.PlayTickCountdown > 0) return;
 
-        Lf2Frame cur = slot.Document.Frames[slot.ListFrames.SelectedIndex];
-        int targetId = cur.Next;
+        int curIdx = slot.ListFrames.SelectedIndex;
+        int total = slot.Document.Frames.Count;
+        int nextIdx;
 
-        if (targetId <= 0 || targetId >= 999 || !slot.FrameIndexById.TryGetValue(targetId, out int nextIdx))
+        if (ChkPlaySequential.IsChecked == true)
         {
-            nextIdx = slot.FrameIndexById.TryGetValue(0, out int standIdx) ? standIdx : 0;
+            nextIdx = (curIdx + 1) % total;
+        }
+        else
+        {
+            Lf2Frame cur = slot.Document.Frames[curIdx];
+            int targetId = cur.Next;
+
+            if (targetId > 0 && targetId < 999 && slot.FrameIndexById.TryGetValue(targetId, out int chainIdx))
+            {
+                slot.PlayUsedNextChain = true;
+                nextIdx = chainIdx;
+            }
+            else if (!slot.PlayUsedNextChain &&
+                     curIdx + 1 < total &&
+                     string.Equals(slot.Document.Frames[curIdx + 1].DisplayName, slot.PlayAnchorActionName, StringComparison.Ordinal))
+            {
+                // 處理 walking (next 999) / running (next 0) / falling 等同動作連續影格
+                nextIdx = curIdx + 1;
+            }
+            else
+            {
+                // 動作結束時回到按下播放的起點循環
+                slot.PlayUsedNextChain = false;
+                nextIdx = Math.Clamp(slot.PlayAnchorIndex, 0, total - 1);
+            }
         }
 
         slot.ListFrames.SelectedIndex = nextIdx;
@@ -547,7 +664,7 @@ public partial class FrameInspectorView : UserControl
         slot.PlayTickCountdown = GetCurrentWaitTicks(slot);
     }
 
-    // === 縮放、平移與編輯拖曳 ===
+    // === 縮放、平移與 8 向拖曳／手拉新框 ===
 
     private void ViewportA_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotA, e);
     private void ViewportB_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotB, e);
@@ -608,7 +725,16 @@ public partial class FrameInspectorView : UserControl
             return;
         }
 
-        HandlePanMouseMove(_slotA, e);
+        if (_slotA.IsPanning)
+        {
+            HandlePanMouseMove(_slotA, e);
+            return;
+        }
+
+        if (ChkEditMode.IsChecked == true && _slotA.Document != null && _slotA.ListFrames.SelectedIndex >= 0)
+        {
+            UpdateHoverCursor(_slotA, e);
+        }
     }
 
     private void ViewportB_MouseMove(object sender, MouseEventArgs e) => HandlePanMouseMove(_slotB, e);
@@ -635,7 +761,7 @@ public partial class FrameInspectorView : UserControl
         HandlePanMouseUp(_slotA);
     }
 
-    private void ViewportB_MouseUp(object sender, MouseButtonEventArgs e) => HandlePanMouseUp(_slotB);
+    private void ViewportB_MouseUp(object sender, MouseEventArgs e) => HandlePanMouseUp(_slotB);
 
     private static void HandlePanMouseUp(SlotContext slot)
     {
@@ -648,22 +774,43 @@ public partial class FrameInspectorView : UserControl
         }
     }
 
-    private bool TryBeginCanvasDrag(SlotContext slot, MouseButtonEventArgs e)
+    private void UpdateHoverCursor(SlotContext slot, MouseEventArgs e)
     {
-        if (slot.Document == null || slot.ListFrames.SelectedIndex < 0) return false;
+        if (_toolMode != CanvasToolMode.SelectAndEdit)
+        {
+            slot.Viewport.Cursor = Cursors.Cross;
+            return;
+        }
+
+        var (op, _, _, _, _, _) = HitTestEditTarget(slot, e.GetPosition(slot.Overlay));
+        slot.Viewport.Cursor = GetCursorForOperation(op);
+    }
+
+    private static Cursor GetCursorForOperation(DragOperation op) => op switch
+    {
+        DragOperation.ResizeLeft or DragOperation.ResizeRight => Cursors.SizeWE,
+        DragOperation.ResizeTop or DragOperation.ResizeBottom => Cursors.SizeNS,
+        DragOperation.ResizeTopLeft or DragOperation.ResizeBottomRight => Cursors.SizeNWSE,
+        DragOperation.ResizeTopRight or DragOperation.ResizeBottomLeft => Cursors.SizeNESW,
+        DragOperation.MoveCenter or DragOperation.MovePoint or DragOperation.MoveBox => Cursors.SizeAll,
+        DragOperation.DrawNewBox => Cursors.Cross,
+        _ => Cursors.Arrow
+    };
+
+    private (DragOperation Op, EditTargetItem? Target, int X, int Y, int W, int H) HitTestEditTarget(SlotContext slot, Point overlayPos)
+    {
+        if (slot.Document == null || slot.ListFrames.SelectedIndex < 0)
+            return (DragOperation.None, null, 0, 0, 0, 0);
+
         Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
         double scale = slot.CurrentDrawScale;
         double totalZoom = Math.Max(0.1, scale * slot.ScaleTransform.ScaleX);
         double tol = 8.0 / totalZoom;
 
-        Point overlayPos = e.GetPosition(slot.Overlay);
         double lx = overlayPos.X / scale;
         double ly = overlayPos.Y / scale;
 
-        EditTargetItem? hitTarget = null;
-        DragOperation hitOp = DragOperation.None;
-
-        // 1. 優先檢查目前選中框的右下角縮放控制點
+        // 1. 優先檢查目前已選取框的 8 向邊角
         if (ListEditTargets.SelectedItem is EditTargetItem curSel &&
             (curSel.Kind == EditTargetKind.Body || curSel.Kind == EditTargetKind.Itr))
         {
@@ -671,95 +818,126 @@ public partial class FrameInspectorView : UserControl
                 ? (curSel.Index < frame.Bodies.Count ? frame.Bodies[curSel.Index] : null)
                 : (curSel.Index < frame.Itrs.Count ? frame.Itrs[curSel.Index] : null);
 
-            if (selBox != null &&
-                Math.Abs(lx - (selBox.X + selBox.W)) <= tol &&
-                Math.Abs(ly - (selBox.Y + selBox.H)) <= tol)
+            if (selBox != null)
             {
-                hitTarget = curSel;
-                hitOp = DragOperation.ResizeBox;
-                _dragOrigX = selBox.X;
-                _dragOrigY = selBox.Y;
-                _dragOrigW = selBox.W;
-                _dragOrigH = selBox.H;
+                DragOperation edgeOp = HitTestBoxEdges(selBox, lx, ly, tol);
+                if (edgeOp != DragOperation.None)
+                {
+                    return (edgeOp, curSel, selBox.X, selBox.Y, selBox.W, selBox.H);
+                }
             }
         }
 
         // 2. Center 十字圓點
-        if (hitOp == DragOperation.None &&
-            ChkShowCenter.IsChecked == true &&
+        if (ChkShowCenter.IsChecked == true &&
             Math.Abs(lx - frame.CenterX) <= tol &&
             Math.Abs(ly - frame.CenterY) <= tol)
         {
-            hitTarget = new EditTargetItem(EditTargetKind.Center, 0, string.Empty);
-            hitOp = DragOperation.MoveCenter;
-            _dragOrigX = frame.CenterX;
-            _dragOrigY = frame.CenterY;
+            return (DragOperation.MoveCenter, new EditTargetItem(EditTargetKind.Center, 0, string.Empty), frame.CenterX, frame.CenterY, 0, 0);
         }
 
         // 3. Points (bp / w / c / o)
-        if (hitOp == DragOperation.None && ChkShowPoints.IsChecked == true)
+        if (ChkShowPoints.IsChecked == true)
         {
             for (int p = 0; p < frame.Points.Count; p++)
             {
                 Lf2Point pt = frame.Points[p];
                 if (Math.Abs(lx - pt.X) <= tol && Math.Abs(ly - pt.Y) <= tol)
                 {
-                    hitTarget = new EditTargetItem(EditTargetKind.Point, p, string.Empty);
-                    hitOp = DragOperation.MovePoint;
-                    _dragOrigX = (int)Math.Round(pt.X);
-                    _dragOrigY = (int)Math.Round(pt.Y);
-                    break;
+                    return (DragOperation.MovePoint, new EditTargetItem(EditTargetKind.Point, p, string.Empty), (int)Math.Round(pt.X), (int)Math.Round(pt.Y), 0, 0);
                 }
             }
         }
 
-        // 4. itr (優先) 與 bdy 框內部
-        if (hitOp == DragOperation.None && ChkShowItr.IsChecked == true)
+        // 4. itr 與 bdy 框內部 (含邊界命中)
+        if (ChkShowItr.IsChecked == true)
         {
             for (int i = frame.Itrs.Count - 1; i >= 0; i--)
             {
                 Lf2Box itr = frame.Itrs[i];
                 if (lx >= itr.X && lx <= itr.X + itr.W && ly >= itr.Y && ly <= itr.Y + itr.H)
                 {
-                    hitTarget = new EditTargetItem(EditTargetKind.Itr, i, string.Empty);
-                    hitOp = DragOperation.MoveBox;
-                    _dragOrigX = itr.X;
-                    _dragOrigY = itr.Y;
-                    _dragOrigW = itr.W;
-                    _dragOrigH = itr.H;
-                    break;
+                    return (DragOperation.MoveBox, new EditTargetItem(EditTargetKind.Itr, i, string.Empty), itr.X, itr.Y, itr.W, itr.H);
                 }
             }
         }
 
-        if (hitOp == DragOperation.None && ChkShowBdy.IsChecked == true)
+        if (ChkShowBdy.IsChecked == true)
         {
             for (int i = frame.Bodies.Count - 1; i >= 0; i--)
             {
                 Lf2Box bdy = frame.Bodies[i];
                 if (lx >= bdy.X && lx <= bdy.X + bdy.W && ly >= bdy.Y && ly <= bdy.Y + bdy.H)
                 {
-                    hitTarget = new EditTargetItem(EditTargetKind.Body, i, string.Empty);
-                    hitOp = DragOperation.MoveBox;
-                    _dragOrigX = bdy.X;
-                    _dragOrigY = bdy.Y;
-                    _dragOrigW = bdy.W;
-                    _dragOrigH = bdy.H;
-                    break;
+                    return (DragOperation.MoveBox, new EditTargetItem(EditTargetKind.Body, i, string.Empty), bdy.X, bdy.Y, bdy.W, bdy.H);
                 }
             }
         }
 
+        return (DragOperation.None, null, 0, 0, 0, 0);
+    }
+
+    private static DragOperation HitTestBoxEdges(Lf2Box box, double lx, double ly, double tol)
+    {
+        if (lx < box.X - tol || lx > box.X + box.W + tol || ly < box.Y - tol || ly > box.Y + box.H + tol)
+            return DragOperation.None;
+
+        double edgeTol = Math.Min(tol, Math.Max(2.0, Math.Min(box.W, box.H) * 0.35));
+        bool nearL = Math.Abs(lx - box.X) <= edgeTol;
+        bool nearR = Math.Abs(lx - (box.X + box.W)) <= edgeTol;
+        bool nearT = Math.Abs(ly - box.Y) <= edgeTol;
+        bool nearB = Math.Abs(ly - (box.Y + box.H)) <= edgeTol;
+
+        if (nearL && nearT) return DragOperation.ResizeTopLeft;
+        if (nearR && nearT) return DragOperation.ResizeTopRight;
+        if (nearL && nearB) return DragOperation.ResizeBottomLeft;
+        if (nearR && nearB) return DragOperation.ResizeBottomRight;
+        if (nearL) return DragOperation.ResizeLeft;
+        if (nearR) return DragOperation.ResizeRight;
+        if (nearT) return DragOperation.ResizeTop;
+        if (nearB) return DragOperation.ResizeBottom;
+
+        return DragOperation.None;
+    }
+
+    private bool TryBeginCanvasDrag(SlotContext slot, MouseButtonEventArgs e)
+    {
+        if (slot.Document == null || slot.ListFrames.SelectedIndex < 0) return false;
+        double scale = slot.CurrentDrawScale;
+        Point overlayPos = e.GetPosition(slot.Overlay);
+        double lx = overlayPos.X / scale;
+        double ly = overlayPos.Y / scale;
+
+        if (_toolMode == CanvasToolMode.DrawNewBdy || _toolMode == CanvasToolMode.DrawNewItr)
+        {
+            _dragOp = DragOperation.DrawNewBox;
+            _drawStartX = (int)Math.Round(lx);
+            _drawStartY = (int)Math.Round(ly);
+            _drawCurX = _drawStartX;
+            _drawCurY = _drawStartY;
+            slot.Viewport.Cursor = Cursors.Cross;
+            slot.Viewport.CaptureMouse();
+            RedrawOverlayOnly(slot);
+            e.Handled = true;
+            return true;
+        }
+
+        var (hitOp, hitTarget, ox, oy, ow, oh) = HitTestEditTarget(slot, overlayPos);
         if (hitOp == DragOperation.None || hitTarget == null)
             return false;
 
         _dragOp = hitOp;
         _activeDragTarget = hitTarget;
         _dragStartLogical = new Point(lx, ly);
+        _dragOrigX = ox;
+        _dragOrigY = oy;
+        _dragOrigW = ow;
+        _dragOrigH = oh;
         _dragSnapshotPushed = false;
+        _pendingDraggedFrame = null;
 
         SelectEditTarget(hitTarget.Kind, hitTarget.Index);
-        slot.Viewport.Cursor = hitOp == DragOperation.ResizeBox ? Cursors.SizeNWSE : Cursors.SizeAll;
+        slot.Viewport.Cursor = GetCursorForOperation(hitOp);
         slot.Viewport.CaptureMouse();
         e.Handled = true;
         return true;
@@ -767,23 +945,37 @@ public partial class FrameInspectorView : UserControl
 
     private void ContinueCanvasDrag(SlotContext slot, MouseEventArgs e)
     {
-        if (_dragOp == DragOperation.None || _activeDragTarget == null || slot.Document == null || slot.ListFrames.SelectedIndex < 0)
+        if (_dragOp == DragOperation.None || slot.Document == null || slot.ListFrames.SelectedIndex < 0)
             return;
 
         double scale = slot.CurrentDrawScale;
         Point overlayPos = e.GetPosition(slot.Overlay);
+
+        if (_dragOp == DragOperation.DrawNewBox)
+        {
+            int cx = (int)Math.Round(overlayPos.X / scale);
+            int cy = (int)Math.Round(overlayPos.Y / scale);
+            if (cx == _drawCurX && cy == _drawCurY) return;
+            _drawCurX = cx;
+            _drawCurY = cy;
+            RedrawOverlayOnly(slot);
+            return;
+        }
+
+        if (_activeDragTarget == null) return;
+
         int dx = (int)Math.Round((overlayPos.X / scale) - _dragStartLogical.X);
         int dy = (int)Math.Round((overlayPos.Y / scale) - _dragStartLogical.Y);
 
-        if (dx == 0 && dy == 0) return;
-
-        if (!_dragSnapshotPushed)
+        if (!_dragSnapshotPushed && (dx != 0 || dy != 0))
         {
             PushUndoSnapshot();
             _dragSnapshotPushed = true;
         }
+        if (!_dragSnapshotPushed) return;
 
-        Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
+        int curIdx = slot.ListFrames.SelectedIndex;
+        Lf2Frame frame = slot.Document.Frames[curIdx];
         Lf2Frame? updated = null;
 
         switch (_dragOp)
@@ -812,16 +1004,6 @@ public partial class FrameInspectorView : UserControl
                 updated = frame with { Bodies = bdysMove };
                 break;
 
-            case DragOperation.ResizeBox when _activeDragTarget.Kind == EditTargetKind.Body && _activeDragTarget.Index < frame.Bodies.Count:
-                var bdysSize = frame.Bodies.ToList();
-                bdysSize[_activeDragTarget.Index] = bdysSize[_activeDragTarget.Index] with
-                {
-                    W = Math.Max(1, _dragOrigW + dx),
-                    H = Math.Max(1, _dragOrigH + dy)
-                };
-                updated = frame with { Bodies = bdysSize };
-                break;
-
             case DragOperation.MoveBox when _activeDragTarget.Kind == EditTargetKind.Itr && _activeDragTarget.Index < frame.Itrs.Count:
                 var itrsMove = frame.Itrs.ToList();
                 itrsMove[_activeDragTarget.Index] = itrsMove[_activeDragTarget.Index] with
@@ -832,32 +1014,139 @@ public partial class FrameInspectorView : UserControl
                 updated = frame with { Itrs = itrsMove };
                 break;
 
-            case DragOperation.ResizeBox when _activeDragTarget.Kind == EditTargetKind.Itr && _activeDragTarget.Index < frame.Itrs.Count:
-                var itrsSize = frame.Itrs.ToList();
-                itrsSize[_activeDragTarget.Index] = itrsSize[_activeDragTarget.Index] with
+            case DragOperation.ResizeLeft:
+            case DragOperation.ResizeRight:
+            case DragOperation.ResizeTop:
+            case DragOperation.ResizeBottom:
+            case DragOperation.ResizeTopLeft:
+            case DragOperation.ResizeTopRight:
+            case DragOperation.ResizeBottomLeft:
+            case DragOperation.ResizeBottomRight:
+                (int nx, int ny, int nw, int nh) = ComputeResizedRect(_dragOp, _dragOrigX, _dragOrigY, _dragOrigW, _dragOrigH, dx, dy);
+                if (_activeDragTarget.Kind == EditTargetKind.Body && _activeDragTarget.Index < frame.Bodies.Count)
                 {
-                    W = Math.Max(1, _dragOrigW + dx),
-                    H = Math.Max(1, _dragOrigH + dy)
-                };
-                updated = frame with { Itrs = itrsSize };
+                    var bdys = frame.Bodies.ToList();
+                    bdys[_activeDragTarget.Index] = bdys[_activeDragTarget.Index] with { X = nx, Y = ny, W = nw, H = nh };
+                    updated = frame with { Bodies = bdys };
+                }
+                else if (_activeDragTarget.Kind == EditTargetKind.Itr && _activeDragTarget.Index < frame.Itrs.Count)
+                {
+                    var itrs = frame.Itrs.ToList();
+                    itrs[_activeDragTarget.Index] = itrs[_activeDragTarget.Index] with { X = nx, Y = ny, W = nw, H = nh };
+                    updated = frame with { Itrs = itrs };
+                }
                 break;
         }
 
         if (updated != null)
         {
-            ApplyFrameMutation(updated, _activeDragTarget.Kind, _activeDragTarget.Index, pushUndo: false);
+            // 拖曳期間只改記憶體與重繪 Overlay，零字串解析、零重新裁圖，保持高幀率
+            var frames = slot.Document.Frames.ToList();
+            frames[curIdx] = updated;
+            slot.Document = slot.Document with { Frames = frames };
+            _pendingDraggedFrame = updated;
+
+            LoadSelectedTargetIntoFields();
+            UpdateTargetItemText(_activeDragTarget.Kind, _activeDragTarget.Index, updated);
+            RedrawOverlayOnly(slot);
         }
+    }
+
+    private static (int X, int Y, int W, int H) ComputeResizedRect(
+        DragOperation op,
+        int origX,
+        int origY,
+        int origW,
+        int origH,
+        int dx,
+        int dy)
+    {
+        int x = origX;
+        int y = origY;
+        int w = origW;
+        int h = origH;
+
+        if (op is DragOperation.ResizeLeft or DragOperation.ResizeTopLeft or DragOperation.ResizeBottomLeft)
+        {
+            x = Math.Min(origX + origW - 1, origX + dx);
+            w = (origX + origW) - x;
+        }
+        else if (op is DragOperation.ResizeRight or DragOperation.ResizeTopRight or DragOperation.ResizeBottomRight)
+        {
+            w = Math.Max(1, origW + dx);
+        }
+
+        if (op is DragOperation.ResizeTop or DragOperation.ResizeTopLeft or DragOperation.ResizeTopRight)
+        {
+            y = Math.Min(origY + origH - 1, origY + dy);
+            h = (origY + origH) - y;
+        }
+        else if (op is DragOperation.ResizeBottom or DragOperation.ResizeBottomLeft or DragOperation.ResizeBottomRight)
+        {
+            h = Math.Max(1, origH + dy);
+        }
+
+        return (x, y, w, h);
     }
 
     private void EndCanvasDrag(SlotContext slot)
     {
+        if (_dragOp == DragOperation.DrawNewBox && slot.Document != null && slot.ListFrames.SelectedIndex >= 0)
+        {
+            _dragOp = DragOperation.None;
+            slot.Viewport.Cursor = Cursors.Arrow;
+            if (slot.Viewport.IsMouseCaptured) slot.Viewport.ReleaseMouseCapture();
+
+            int x = Math.Min(_drawStartX, _drawCurX);
+            int y = Math.Min(_drawStartY, _drawCurY);
+            int w = Math.Abs(_drawCurX - _drawStartX);
+            int h = Math.Abs(_drawCurY - _drawStartY);
+
+            CanvasToolMode usedMode = _toolMode;
+            _toolMode = CanvasToolMode.SelectAndEdit;
+            UpdateToolModeVisuals();
+
+            if (w >= 1 && h >= 1)
+            {
+                Lf2Frame cur = slot.Document.Frames[slot.ListFrames.SelectedIndex];
+                if (usedMode == CanvasToolMode.DrawNewBdy)
+                {
+                    var bdys = cur.Bodies.ToList();
+                    bdys.Add(new Lf2Box(Kind: 0, X: x, Y: y, W: w, H: h));
+                    ApplyFrameMutation(cur with { Bodies = bdys }, EditTargetKind.Body, bdys.Count - 1, pushUndo: true);
+                }
+                else
+                {
+                    var itrs = cur.Itrs.ToList();
+                    itrs.Add(new Lf2Box(Kind: 0, X: x, Y: y, W: w, H: h, Dvx: 5, Fall: 20, Bdefend: 16, Injury: 20));
+                    ApplyFrameMutation(cur with { Itrs = itrs }, EditTargetKind.Itr, itrs.Count - 1, pushUndo: true);
+                }
+            }
+            else
+            {
+                RedrawOverlayOnly(slot);
+            }
+            return;
+        }
+
+        DragOperation prevOp = _dragOp;
+        EditTargetItem? target = _activeDragTarget;
+        Lf2Frame? pending = _pendingDraggedFrame;
+
         _dragOp = DragOperation.None;
         _activeDragTarget = null;
         _dragSnapshotPushed = false;
+        _pendingDraggedFrame = null;
         slot.Viewport.Cursor = Cursors.Arrow;
         if (slot.Viewport.IsMouseCaptured)
         {
             slot.Viewport.ReleaseMouseCapture();
+        }
+
+        // 放開滑鼠後才一次性局部修補 .txt
+        if (prevOp != DragOperation.None && pending != null && target != null)
+        {
+            CommitFrameTextPatch(pending, target.Kind, target.Index);
         }
     }
 
@@ -926,7 +1215,7 @@ public partial class FrameInspectorView : UserControl
     {
         if (!_isInitialized || _suppressEditorList) return;
         LoadSelectedTargetIntoFields();
-        RenderCurrentFrame(_slotA);
+        RedrawOverlayOnly(_slotA);
     }
 
     private void LoadSelectedTargetIntoFields()
@@ -1165,7 +1454,7 @@ public partial class FrameInspectorView : UserControl
 
         PopulateFrameList(_slotA, curFrameIdx);
         RefreshEditTargetList();
-        RenderCurrentFrame(_slotA);
+        RedrawOverlayOnly(_slotA);
         SetStatusSuccess("已復原上一步編輯。");
     }
 
@@ -1177,31 +1466,41 @@ public partial class FrameInspectorView : UserControl
         bool keepEditorFieldsFocus = false)
     {
         if (_slotA.Document == null || _slotA.CurrentRawText == null) return;
+        if (_slotA.ListFrames.SelectedIndex < 0) return;
+
+        if (pushUndo) PushUndoSnapshot();
+
+        CommitFrameTextPatch(updatedFrame, selectKind, selectIndex, keepEditorFieldsFocus);
+    }
+
+    private void CommitFrameTextPatch(
+        Lf2Frame updatedFrame,
+        EditTargetKind selectKind,
+        int selectIndex,
+        bool keepEditorFieldsFocus = false)
+    {
+        if (_slotA.Document == null || _slotA.CurrentRawText == null) return;
         int curIdx = _slotA.ListFrames.SelectedIndex;
         if (curIdx < 0) return;
 
         try
         {
-            if (pushUndo) PushUndoSnapshot();
-
             string patchedText = Lf2FramePatcher.PatchFrame(_slotA.CurrentRawText, _slotA.Document, updatedFrame);
             _slotA.CurrentRawText = patchedText;
             _slotA.Document = Lf2DataParser.Parse(patchedText);
             _slotA.IsDirty = true;
             UpdateSlotFilePathDisplay(_slotA);
 
-            PopulateFrameList(_slotA, curIdx);
             if (!keepEditorFieldsFocus)
             {
                 RefreshEditTargetList(selectKind, selectIndex);
             }
             else
             {
-                // 只更新清單項目顯示文字，避免覆蓋正在打字的 TextBox
                 UpdateTargetItemText(selectKind, selectIndex, updatedFrame);
             }
 
-            RenderCurrentFrame(_slotA);
+            RedrawOverlayOnly(_slotA);
         }
         catch (Exception ex)
         {
@@ -1227,6 +1526,7 @@ public partial class FrameInspectorView : UserControl
         _suppressEditorList = true;
         items[listIdx] = items[listIdx] with { Label = newLabel };
         ListEditTargets.Items.Refresh();
+        ListEditTargets.SelectedIndex = listIdx;   // 還原選取狀態
         _suppressEditorList = false;
     }
 
@@ -1416,10 +1716,9 @@ public partial class FrameInspectorView : UserControl
 
     private string? RenderCurrentFrame(SlotContext slot)
     {
-        slot.Overlay.Children.Clear();
-
         if (slot.Document == null || slot.ListFrames.SelectedIndex < 0)
         {
+            slot.Overlay.Children.Clear();
             slot.ImgSprite.Source = null;
             return null;
         }
@@ -1467,11 +1766,46 @@ public partial class FrameInspectorView : UserControl
         slot.Overlay.Width = hostW;
         slot.Overlay.Height = hostH;
 
+        RedrawOverlayOnly(slot);
+        return imgWarning;
+    }
+
+    private void RedrawOverlayOnly(SlotContext slot)
+    {
+        slot.Overlay.Children.Clear();
+        if (slot.Document == null || slot.ListFrames.SelectedIndex < 0) return;
+
+        Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
         EditTargetItem? selectedEdit = (slot == _slotA && ChkEditMode.IsChecked == true)
             ? ListEditTargets.SelectedItem as EditTargetItem
             : null;
 
-        DrawOverlay(slot.Overlay, frame, hostW, hostH, drawScale, selectedEdit);
+        DrawOverlay(slot.Overlay, frame, slot.CurrentHostW, slot.CurrentHostH, slot.CurrentDrawScale, selectedEdit);
+
+        // 若正在手拉新框，疊上預覽框線
+        if (slot == _slotA && _dragOp == DragOperation.DrawNewBox)
+        {
+            int x = Math.Min(_drawStartX, _drawCurX);
+            int y = Math.Min(_drawStartY, _drawCurY);
+            int w = Math.Max(1, Math.Abs(_drawCurX - _drawStartX));
+            int h = Math.Max(1, Math.Abs(_drawCurY - _drawStartY));
+            double s = slot.CurrentDrawScale;
+
+            Brush previewStroke = _toolMode == CanvasToolMode.DrawNewItr ? ItrStrokeBrush : BdyStrokeBrush;
+            var rubber = new Rectangle
+            {
+                Width = w * s,
+                Height = h * s,
+                Stroke = previewStroke,
+                StrokeThickness = Math.Max(1.5, s * 0.8),
+                StrokeDashArray = new DoubleCollection { 4, 2 }
+            };
+            Canvas.SetLeft(rubber, x * s);
+            Canvas.SetTop(rubber, y * s);
+            slot.Overlay.Children.Add(rubber);
+
+            AddLabel(slot.Overlay, $"{x},{y} {w}x{h}", x * s + 2, y * s - Math.Max(10, s * 5), previewStroke, Math.Max(9.0, s * 4.5));
+        }
 
         var info = new StringBuilder();
         info.Append($"f{frame.Id} [{frame.DisplayName}] | pic:{frame.Pic} state:{frame.State} wait:{frame.Wait} next:{frame.Next}");
@@ -1487,7 +1821,6 @@ public partial class FrameInspectorView : UserControl
         }
 
         slot.TxtInfo.Text = info.ToString();
-        return imgWarning;
     }
 
     private void DrawOverlay(
@@ -1532,7 +1865,7 @@ public partial class FrameInspectorView : UserControl
 
                 if (isSel)
                 {
-                    DrawResizeHandle(canvas, (b.X + b.W) * scale, (b.Y + b.H) * scale, scale);
+                    DrawEightHandles(canvas, b.X * scale, b.Y * scale, b.W * scale, b.H * scale, scale);
                 }
 
                 if (showLabels)
@@ -1563,7 +1896,7 @@ public partial class FrameInspectorView : UserControl
 
                 if (isSel)
                 {
-                    DrawResizeHandle(canvas, (itr.X + itr.W) * scale, (itr.Y + itr.H) * scale, scale);
+                    DrawEightHandles(canvas, itr.X * scale, itr.Y * scale, itr.W * scale, itr.H * scale, scale);
                 }
 
                 if (showLabels)
@@ -1655,20 +1988,33 @@ public partial class FrameInspectorView : UserControl
         }
     }
 
-    private static void DrawResizeHandle(Canvas canvas, double rightX, double bottomY, double scale)
+    private static void DrawEightHandles(Canvas canvas, double x, double y, double w, double h, double scale)
     {
-        double size = Math.Max(6.0, scale * 3.0);
-        var handle = new Rectangle
+        double size = Math.Max(5.5, scale * 2.5);
+        double half = size / 2.0;
+        double border = Math.Max(1.0, scale * 0.4);
+
+        (double hx, double hy)[] positions =
+        [
+            (x, y), (x + w / 2.0, y), (x + w, y),
+            (x, y + h / 2.0), (x + w, y + h / 2.0),
+            (x, y + h), (x + w / 2.0, y + h), (x + w, y + h)
+        ];
+
+        foreach (var (hx, hy) in positions)
         {
-            Width = size,
-            Height = size,
-            Fill = HandleFillBrush,
-            Stroke = SelectedHighlightBrush,
-            StrokeThickness = Math.Max(1.0, scale * 0.4)
-        };
-        Canvas.SetLeft(handle, rightX - size / 2.0);
-        Canvas.SetTop(handle, bottomY - size / 2.0);
-        canvas.Children.Add(handle);
+            var handle = new Rectangle
+            {
+                Width = size,
+                Height = size,
+                Fill = HandleFillBrush,
+                Stroke = SelectedHighlightBrush,
+                StrokeThickness = border
+            };
+            Canvas.SetLeft(handle, hx - half);
+            Canvas.SetTop(handle, hy - half);
+            canvas.Children.Add(handle);
+        }
     }
 
     private static void AddLabel(Canvas canvas, string text, double x, double y, Brush color, double fontSize)

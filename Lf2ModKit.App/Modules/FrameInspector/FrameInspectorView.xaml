@@ -19,7 +19,11 @@
                           VerticalAlignment="Center" Margin="0,0,16,4"
                           Checked="Option_Changed" Unchecked="Option_Changed"/>
                 <CheckBox x:Name="ChkSyncFrameId" Content="同步影格 ID" IsChecked="True"
+                          Visibility="Collapsed"
                           VerticalAlignment="Center" Margin="0,0,16,4"/>
+                <CheckBox x:Name="ChkPlaySequential" Content="連續播全表" IsChecked="False"
+                          VerticalAlignment="Center" Margin="0,0,16,4"
+                          ToolTip="未勾選時只播目前動作循環；勾選後依清單順序連續往下播"/>
                 <CheckBox x:Name="ChkShowCenter" Content="中心十字" IsChecked="True"
                           VerticalAlignment="Center" Margin="0,0,12,4"
                           Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
@@ -154,25 +158,32 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="影格座標編輯 (Slot A)" FontWeight="Bold" Margin="0,0,0,8"/>
+                    <TextBlock Grid.Row="0" Text="影格座標編輯 (Slot A)" FontWeight="Bold" Margin="0,0,0,6"/>
 
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,6">
-                        <Button Content="+ bdy" Padding="8,3" Margin="0,0,4,0" Click="BtnAddBdy_Click"/>
-                        <Button Content="+ itr" Padding="8,3" Margin="0,0,4,0" Click="BtnAddItr_Click"/>
-                        <Button x:Name="BtnDeleteTarget" Content="刪除選取" Padding="8,3" Click="BtnDeleteTarget_Click"/>
-                    </StackPanel>
+                    <WrapPanel Grid.Row="1" Margin="0,0,0,4">
+                        <Button x:Name="BtnModeSelect" Content="選取/拖拉" Padding="7,3" Margin="0,0,4,4" Click="BtnModeSelect_Click"/>
+                        <Button x:Name="BtnModeDrawBdy" Content="手拉 bdy" Padding="7,3" Margin="0,0,4,4" Click="BtnModeDrawBdy_Click"/>
+                        <Button x:Name="BtnModeDrawItr" Content="手拉 itr" Padding="7,3" Margin="0,0,0,4" Click="BtnModeDrawItr_Click"/>
+                    </WrapPanel>
 
-                    <ListBox Grid.Row="2" x:Name="ListEditTargets"
+                    <WrapPanel Grid.Row="2" Margin="0,0,0,6">
+                        <Button Content="+ bdy" Padding="7,2" Margin="0,0,4,0" Click="BtnAddBdy_Click"/>
+                        <Button Content="+ itr" Padding="7,2" Margin="0,0,4,0" Click="BtnAddItr_Click"/>
+                        <Button x:Name="BtnDeleteTarget" Content="刪除選取" Padding="7,2" Click="BtnDeleteTarget_Click"/>
+                    </WrapPanel>
+
+                    <ListBox Grid.Row="3" x:Name="ListEditTargets"
                              Background="#1A1A1A" Foreground="#E6E6E6" BorderBrush="#3F3F46" BorderThickness="1"
                              FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,8"
                              SelectionChanged="ListEditTargets_SelectionChanged"/>
 
-                    <StackPanel Grid.Row="3" Margin="0,0,0,8">
+                    <StackPanel Grid.Row="4" Margin="0,0,0,8">
                         <Grid Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="46"/>
@@ -246,7 +257,7 @@
                         </Grid>
                     </StackPanel>
 
-                    <Grid Grid.Row="4">
+                    <Grid Grid.Row="5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
