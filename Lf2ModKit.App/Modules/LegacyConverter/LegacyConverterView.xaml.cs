@@ -444,8 +444,13 @@ public partial class LegacyConverterView : UserControl
                 ? $"{result.OriginalCanvasW}×{result.OriginalCanvasH} → {result.AppliedCanvasW}×{result.AppliedCanvasH}"
                 : "未偵測到 file()";
 
+            // <--- 就是加在這裡，替換掉原本的 TxtDetectSummary.Text = ...
+            string multiSizeWarn = result.DistinctCanvasSizes.Count > 1
+                ? $" ｜ ⚠ 多尺寸圖集 ({string.Join(" / ", result.DistinctCanvasSizes)})"
+                : string.Empty;
+
             TxtDetectSummary.Text =
-                $"偵測類型：{typeLabel} ｜ 影格數：{result.FrameCount} ｜ 畫布：{canvasLabel} ｜ 套用偏移：({result.OffsetX}, {result.OffsetY}) ｜ 預設中心：({result.DefaultCenterX}, {result.DefaultCenterY}) ｜ resized：{result.AppliedResized} ｜ TODO 提醒：{result.TodoItems.Count} 項";
+                $"偵測類型：{typeLabel} ｜ 影格數：{result.FrameCount} ｜ 畫布：{canvasLabel} ｜ 套用偏移：({result.OffsetX}, {result.OffsetY}) ｜ 預設中心：({result.DefaultCenterX}, {result.DefaultCenterY}) ｜ resized：{result.AppliedResized} ｜ TODO 提醒：{result.TodoItems.Count} 項{multiSizeWarn}";
 
             if (result.TodoItems.Count > 0)
             {

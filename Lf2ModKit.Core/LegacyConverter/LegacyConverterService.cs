@@ -55,7 +55,8 @@ public sealed record LegacyConvertResult(
     int DefaultCenterY,
     int AppliedResized,
     IReadOnlyList<string> TodoItems,
-    LegacyDependencyReport Dependencies
+    LegacyDependencyReport Dependencies,
+    IReadOnlyList<string> DistinctCanvasSizes
 );
 
 public sealed record BatchConvertFileReport(
@@ -232,6 +233,12 @@ public static class LegacyConverterService
             i++;
         }
 
+        List<string> distinctSizes = DetectDistinctCanvasSizes(lines);
+        if (distinctSizes.Count > 1)
+        {
+            todoItems.Add($"本檔混用多種圖格尺寸 ({string.Join(" / ", distinctSizes)})，目前僅依第一張計算偏移 ({config.OffsetX}, {config.OffsetY})，其餘大圖影格請留意實際擴邊量");
+        }
+
         return new LegacyConvertResult(
             Content: sb.ToString(),
             IsCharacter: config.IsCharacter,
@@ -247,7 +254,8 @@ public static class LegacyConverterService
             DefaultCenterY: config.DefaultCenterY,
             AppliedResized: config.AppliedResized,
             TodoItems: todoItems,
-            Dependencies: deps.Build()
+            Dependencies: deps.Build(),
+            DistinctCanvasSizes: distinctSizes
         );
     }
 
@@ -595,6 +603,39 @@ public static class LegacyConverterService
         return (null, null, null);
     }
 
+    private static List<string> DetectDistinctCanvasSizes(string[] lines)
+    {
+        var sizes = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool inBmp = false;
+
+        foreach (string raw in lines)
+        {
+            string t = raw.Trim();
+            if (t.Equals("<bmp_begin>", StringComparison.OrdinalIgnoreCase)) { inBmp = true; continue; }
+            if (t.Equals("<bmp_end>", StringComparison.OrdinalIgnoreCase)) break;
+            if (!inBmp) continue;
+
+            Match m = FileLineRegex.Match(t);
+            if (!m.Success) continue;
+
+            string? w = null, h = null;
+            foreach (var (key, values) in ParseColonKeyValues(m.Groups[3].Value))
+            {
+                if (key.Equals("w", StringComparison.OrdinalIgnoreCase)) w = values[0];
+                else if (key.Equals("h", StringComparison.OrdinalIgnoreCase)) h = values[0];
+            }
+
+            if (w != null && h != null)
+            {
+                string tag = $"{w}x{h}";
+                if (seen.Add(tag)) sizes.Add(tag);
+            }
+        }
+
+        return sizes;
+    }
+
     private static bool DetectIsCharacter(string[] lines)
     {
         bool inBmp = false;
@@ -772,6 +813,15 @@ public static class LegacyConverterService
                     : string.Empty;
                 string gridInfo = (row != null && col != null) ? $" | {row}x{col}" : string.Empty;
                 deps.Images.Add(new ReferencedAsset(fileKey, rawFilePath, filePath, $"{sizeInfo}{gridInfo}".Trim(' ', '|'), IsCustomImagePath(rawFilePath)));
+
+                if (config.IncludeTodoComments &&
+                    config.OriginalW.HasValue && config.OriginalH.HasValue &&
+                    origW != null && origH != null &&
+                    (origW != config.OriginalW.Value.ToString(CultureInfo.InvariantCulture) ||
+                     origH != config.OriginalH.Value.ToString(CultureInfo.InvariantCulture)))
+                {
+                    sb.Append($"// <<< TODO: 此圖集尺寸 ({origW}x{origH}) 與第一張不同，請核對對應區間影格的擴邊偏移 >>>\n");
+                }
 
                 sb.Append(string.Join(' ', outParts)).Append('\n');
                 continue;
