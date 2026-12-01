@@ -76,8 +76,6 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="0" Content="◀ 上格" Padding="8,3" Click="BtnPrevA_Click"/>
                         <TextBox Grid.Column="1" x:Name="TxtJumpIdA" Width="56" Margin="4,0,4,0" Padding="5,3"
@@ -86,8 +84,6 @@
                         <Button Grid.Column="2" Content="跳轉" Padding="8,3" Margin="0,0,4,0" Click="BtnJumpA_Click"/>
                         <Button Grid.Column="3" Content="下格 ▶" Padding="8,3" Margin="0,0,8,0" Click="BtnNextA_Click"/>
                         <Button Grid.Column="4" x:Name="BtnPlayA" Content="▶ 播放" Padding="8,3" Click="BtnPlayA_Click"/>
-                        <CheckBox Grid.Column="6" x:Name="ChkBlackKeyA" Content="去黑底 (#000000)" IsChecked="True"
-                                  VerticalAlignment="Center" Checked="SlotA_DisplayOptionChanged" Unchecked="SlotA_DisplayOptionChanged"/>
                     </Grid>
 
                     <Grid Grid.Row="2">
@@ -179,8 +175,6 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="0" Content="◀ 上格" Padding="8,3" Click="BtnPrevB_Click"/>
                         <TextBox Grid.Column="1" x:Name="TxtJumpIdB" Width="56" Margin="4,0,4,0" Padding="5,3"
@@ -189,8 +183,6 @@
                         <Button Grid.Column="2" Content="跳轉" Padding="8,3" Margin="0,0,4,0" Click="BtnJumpB_Click"/>
                         <Button Grid.Column="3" Content="下格 ▶" Padding="8,3" Margin="0,0,8,0" Click="BtnNextB_Click"/>
                         <Button Grid.Column="4" x:Name="BtnPlayB" Content="▶ 播放" Padding="8,3" Click="BtnPlayB_Click"/>
-                        <CheckBox Grid.Column="6" x:Name="ChkBlackKeyB" Content="去黑底 (#000000)" IsChecked="False"
-                                  VerticalAlignment="Center" Checked="SlotB_DisplayOptionChanged" Unchecked="SlotB_DisplayOptionChanged"/>
                     </Grid>
 
                     <Grid Grid.Row="2">

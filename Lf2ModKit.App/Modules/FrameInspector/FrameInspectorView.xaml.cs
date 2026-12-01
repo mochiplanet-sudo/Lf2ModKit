@@ -44,7 +44,6 @@ public partial class FrameInspectorView : UserControl
         public required TextBox TxtFilePath { get; init; }
         public required TextBox TxtJumpId { get; init; }
         public required Button BtnPlay { get; init; }
-        public required CheckBox ChkBlackKey { get; init; }
         public required ListBox ListFrames { get; init; }
         public required Border Viewport { get; init; }
         public required Grid CanvasHost { get; init; }
@@ -60,7 +59,6 @@ public partial class FrameInspectorView : UserControl
         public Lf2ParsedDocument? Document { get; set; }
         public Dictionary<int, int> FrameIndexById { get; } = new();
         public bool SuppressListSelection { get; set; }
-        public bool SuppressBlackKeyChanged { get; set; }
 
         public int CurrentHostW { get; set; } = 90;
         public int CurrentHostH { get; set; } = 90;
@@ -93,7 +91,6 @@ public partial class FrameInspectorView : UserControl
             TxtFilePath = TxtFilePathA,
             TxtJumpId = TxtJumpIdA,
             BtnPlay = BtnPlayA,
-            ChkBlackKey = ChkBlackKeyA,
             ListFrames = ListFramesA,
             Viewport = ViewportA,
             CanvasHost = CanvasHostA,
@@ -111,7 +108,6 @@ public partial class FrameInspectorView : UserControl
             TxtFilePath = TxtFilePathB,
             TxtJumpId = TxtJumpIdB,
             BtnPlay = BtnPlayB,
-            ChkBlackKey = ChkBlackKeyB,
             ListFrames = ListFramesB,
             Viewport = ViewportB,
             CanvasHost = CanvasHostB,
@@ -212,7 +208,7 @@ public partial class FrameInspectorView : UserControl
             if (imgWarning == null)
                 SetStatusSuccess($"Slot {slot.SlotTag} 已設定圖檔根目錄：{path}");
             else
-                SetStatusError($"Slot {slot.SlotTag} 已設定圖檔根目錄：{path}，但目前影格仍找不到對應圖檔（{imgWarning}）。");
+                SetStatusError($"Slot {slot.SlotTag} 已設定圖檔根目錄：{path}，但目前影格{imgWarning}，請確認資料夾層級。");
         }
     }
 
@@ -252,7 +248,7 @@ public partial class FrameInspectorView : UserControl
             if (imgWarning == null)
                 SetStatusSuccess($"Slot {slot.SlotTag} 圖檔根目錄已設為：{dlg.FolderName}");
             else
-                SetStatusError($"Slot {slot.SlotTag} 圖檔根目錄已設為：{dlg.FolderName}，但目前影格仍找不到對應圖檔（{imgWarning}）。");
+                SetStatusError($"Slot {slot.SlotTag} 圖檔根目錄已設為：{dlg.FolderName}，但目前影格{imgWarning}，請依路徑確認資料夾層級。");
         }
     }
 
@@ -283,10 +279,6 @@ public partial class FrameInspectorView : UserControl
                 slot.SpriteRootDir = _spriteService.TryAutoDetectRootDirectory(filePath, doc.Header);
             }
 
-            slot.SuppressBlackKeyChanged = true;
-            slot.ChkBlackKey.IsChecked = doc.Format == Lf2DataFormat.Classic;
-            slot.SuppressBlackKeyChanged = false;
-
             slot.FrameIndexById.Clear();
             var entries = new List<FrameListEntry>(doc.Frames.Count);
             for (int idx = 0; idx < doc.Frames.Count; idx++)
@@ -301,7 +293,6 @@ public partial class FrameInspectorView : UserControl
             slot.ListFrames.SelectedIndex = 0;
             slot.SuppressListSelection = false;
 
-            RenderCurrentFrame(slot);
             string? imgWarning = RenderCurrentFrame(slot);
             FitView(slot, includeOverlayBounds: false);
 
@@ -310,8 +301,7 @@ public partial class FrameInspectorView : UserControl
 
             if (imgWarning != null)
             {
-                string cleanWarn = imgWarning.Replace("（請確認圖檔根目錄）", string.Empty);
-                SetStatusError($"Slot {slot.SlotTag} 已載入 [{fmtName}] {doc.Header.Name}（共 {doc.Frames.Count} 格）。{cleanWarn}，請點「圖檔根目錄...」依此路徑設定圖檔目錄。");
+                SetStatusError($"Slot {slot.SlotTag} 已載入 [{fmtName}] {doc.Header.Name}（共 {doc.Frames.Count} 格）。{imgWarning}，請點「圖檔根目錄...」依此路徑設定圖檔目錄。");
             }
             else
             {
@@ -333,8 +323,7 @@ public partial class FrameInspectorView : UserControl
         string? imgWarning = RenderCurrentFrame(activeSlot);
         if (imgWarning != null)
         {
-            string cleanWarn = imgWarning.Replace("（請確認圖檔根目錄）", string.Empty);
-            SetStatusError($"Slot {activeSlot.SlotTag} 目前影格{cleanWarn}，請確認「圖檔根目錄...」或檔案是否齊全。");
+            SetStatusError($"Slot {activeSlot.SlotTag} 目前影格{imgWarning}，請確認「圖檔根目錄...」或檔案是否齊全。");
         }
 
         if (ChkCompareMode.IsChecked == true &&
@@ -404,18 +393,6 @@ public partial class FrameInspectorView : UserControl
 
         slot.ListFrames.SelectedIndex = idx;
         slot.ListFrames.ScrollIntoView(slot.ListFrames.SelectedItem);
-    }
-
-    private void SlotA_DisplayOptionChanged(object sender, RoutedEventArgs e)
-    {
-        if (!_isInitialized || _slotA.SuppressBlackKeyChanged) return;
-        RenderCurrentFrame(_slotA);
-    }
-
-    private void SlotB_DisplayOptionChanged(object sender, RoutedEventArgs e)
-    {
-        if (!_isInitialized || _slotB.SuppressBlackKeyChanged) return;
-        RenderCurrentFrame(_slotB);
     }
 
     private void BtnPlayA_Click(object sender, RoutedEventArgs e) => TogglePlayback(_slotA);
@@ -684,12 +661,10 @@ public partial class FrameInspectorView : UserControl
         Lf2Frame frame = doc.Frames[slot.ListFrames.SelectedIndex];
         slot.TxtJumpId.Text = frame.Id.ToString(CultureInfo.InvariantCulture);
 
-        bool removeBlack = slot.ChkBlackKey.IsChecked == true;
         CroppedSpriteResult? crop = _spriteService.CropFrame(
             doc.Header,
             frame.Pic,
             slot.SpriteRootDir,
-            removeBlack,
             out string? imgWarning);
 
         double drawScale;

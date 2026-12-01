@@ -9,22 +9,19 @@ public sealed record CroppedSpriteResult(
     int LogicalWidth,
     int LogicalHeight,
     double Scale,
-    string ResolvedImagePath,
-    bool BlackKeyApplied
+    string ResolvedImagePath
 );
 
 public sealed class Lf2SpriteSheetService
 {
     private static readonly string[] ImageExtensions = [".png", ".bmp", ".webp", ".jpg"];
-
-    private sealed record CachedSheet(SKBitmap Bitmap, bool HasAnyTransparency);
-    private readonly Dictionary<string, CachedSheet> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SKBitmap> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     public void ClearCache()
     {
-        foreach (var item in _cache.Values)
+        foreach (SKBitmap bmp in _cache.Values)
         {
-            item.Bitmap.Dispose();
+            bmp.Dispose();
         }
         _cache.Clear();
     }
@@ -87,7 +84,6 @@ public sealed class Lf2SpriteSheetService
         Lf2BmpHeader header,
         int pic,
         string? spriteRootDir,
-        bool removeBlackBackground,
         out string? errorMessage)
     {
         errorMessage = null;
@@ -104,19 +100,18 @@ public sealed class Lf2SpriteSheetService
 
         if (sheet == null)
         {
-            errorMessage = $"找不到 pic {pic} 對應的 file(start-end) 圖集定義。";
+            errorMessage = $"找不到 pic {pic} 對應的 file(start-end) 圖集定義";
             return null;
         }
 
         string? resolvedPath = ResolveSheetFilePath(spriteRootDir, sheet.Path);
         if (resolvedPath == null)
         {
-            errorMessage = $"找不到圖檔：{sheet.Path}（請確認圖檔根目錄）";
+            errorMessage = $"找不到圖檔：{sheet.Path}";
             return null;
         }
 
-        CachedSheet cached = GetOrLoadSheet(resolvedPath);
-        SKBitmap sheetBmp = cached.Bitmap;
+        SKBitmap sheetBmp = GetOrLoadSheet(resolvedPath);
 
         double strideX = (double)sheetBmp.Width / sheet.Row;
         double strideY = (double)sheetBmp.Height / sheet.Col;
@@ -137,33 +132,21 @@ public sealed class Lf2SpriteSheetService
 
         if (srcX < 0 || srcY < 0 || srcX >= sheetBmp.Width || srcY >= sheetBmp.Height)
         {
-            errorMessage = $"pic {pic} 超出圖集邊界 ({sheetBmp.Width}x{sheetBmp.Height})。";
+            errorMessage = $"pic {pic} 超出圖集邊界 ({sheetBmp.Width}x{sheetBmp.Height})";
             return null;
         }
 
         int safeW = Math.Min(cropW, sheetBmp.Width - srcX);
         int safeH = Math.Min(cropH, sheetBmp.Height - srcY);
 
-        using var cropped = new SKBitmap(safeW, safeH, SKColorType.Bgra8888, SKAlphaType.Unpremul);
-        bool applyBlackKey = removeBlackBackground && !cached.HasAnyTransparency;
-
-        for (int y = 0; y < safeH; y++)
+        using var subset = new SKBitmap();
+        if (!sheetBmp.ExtractSubset(subset, new SKRectI(srcX, srcY, srcX + safeW, srcY + safeH)))
         {
-            for (int x = 0; x < safeW; x++)
-            {
-                SKColor c = sheetBmp.GetPixel(srcX + x, srcY + y);
-                if (applyBlackKey && c.Red == 0 && c.Green == 0 && c.Blue == 0)
-                {
-                    cropped.SetPixel(x, y, SKColors.Transparent);
-                }
-                else
-                {
-                    cropped.SetPixel(x, y, c);
-                }
-            }
+            errorMessage = $"pic {pic} 裁切失敗 ({srcX},{srcY} {safeW}x{safeH})";
+            return null;
         }
 
-        using var image = SKImage.FromBitmap(cropped);
+        using var image = SKImage.FromBitmap(subset);
         using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
 
         return new CroppedSpriteResult(
@@ -173,14 +156,13 @@ public sealed class Lf2SpriteSheetService
             LogicalWidth: sheet.CellW,
             LogicalHeight: sheet.CellH,
             Scale: detectedScale,
-            ResolvedImagePath: resolvedPath,
-            BlackKeyApplied: applyBlackKey
+            ResolvedImagePath: resolvedPath
         );
     }
 
-    private CachedSheet GetOrLoadSheet(string filePath)
+    private SKBitmap GetOrLoadSheet(string filePath)
     {
-        if (_cache.TryGetValue(filePath, out CachedSheet? existing))
+        if (_cache.TryGetValue(filePath, out SKBitmap? existing))
         {
             return existing;
         }
@@ -197,26 +179,12 @@ public sealed class Lf2SpriteSheetService
             canvas.DrawImage(img, 0, 0, SKSamplingOptions.Default);
         }
 
-        bool hasTransparency = false;
-        for (int y = 0; y < bgra.Height && !hasTransparency; y++)
-        {
-            for (int x = 0; x < bgra.Width; x++)
-            {
-                if (bgra.GetPixel(x, y).Alpha < 255)
-                {
-                    hasTransparency = true;
-                    break;
-                }
-            }
-        }
-
         if (_cache.Count >= 24)
         {
             ClearCache();
         }
 
-        var item = new CachedSheet(bgra, hasTransparency);
-        _cache[filePath] = item;
-        return item;
+        _cache[filePath] = bgra;
+        return bgra;
     }
 }
