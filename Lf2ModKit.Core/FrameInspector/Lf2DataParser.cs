@@ -41,6 +41,7 @@ public sealed record Lf2Box(
     int? Arest = null,
     int? Vrest = null,
     int? Effect = null,
+    int? Zwidth = null,
     string? Extra = null,
     IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null
 );
@@ -117,7 +118,7 @@ public static class Lf2DataParser
 
     private static readonly HashSet<string> ItrCoreKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "kind", "x", "y", "w", "h", "dvx", "dvy", "fall", "injury", "bdefend", "arest", "vrest", "effect"
+        "kind", "x", "y", "w", "h", "dvx", "dvy", "fall", "injury", "bdefend", "arest", "vrest", "effect", "zwidth"
     };
 
     private static readonly HashSet<string> PointCoreKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -540,6 +541,7 @@ public static class Lf2DataParser
                     Arest: GetNullableInt(kv, "arest"),
                     Vrest: GetNullableInt(kv, "vrest"),
                     Effect: GetNullableInt(kv, "effect"),
+                    Zwidth: GetNullableInt(kv, "zwidth"),
                     Extra: extra,
                     ExtraAttrs: CollectExtraAttrs(kv, ItrCoreKeys)
                 ));

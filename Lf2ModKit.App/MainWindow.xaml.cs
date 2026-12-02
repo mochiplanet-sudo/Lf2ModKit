@@ -34,12 +34,12 @@ public partial class MainWindow : Window
         };
 
         // 建構子內註冊模組放這
-        _modules.Add(new AtlasBuilderModule());
-        _modules.Add(new AtlasRenumberModule());
         _modules.Add(new LegacyConverterModule());
         _modules.Add(new LegacySheetConverterModule());
-        _modules.Add(new SpriteBgRemoverModule());
+        _modules.Add(new AtlasBuilderModule());
+        _modules.Add(new AtlasRenumberModule());
         _modules.Add(new FrameInspectorModule());
+        _modules.Add(new SpriteBgRemoverModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)

@@ -285,7 +285,7 @@ public partial class FrameInspectorView : UserControl
     {
         bool edit = ChkEditMode.IsChecked == true;
         ColEditorSpace.Width = edit ? new GridLength(10) : new GridLength(0);
-        ColEditor.Width = edit ? new GridLength(245) : new GridLength(0);
+        ColEditor.Width = edit ? new GridLength(250) : new GridLength(0);
         BorderEditor.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -365,6 +365,32 @@ public partial class FrameInspectorView : UserControl
         }
     }
 
+    private void BtnReloadTxtA_Click(object sender, RoutedEventArgs e) => ReloadTxtInSlot(_slotA);
+    private void BtnReloadTxtB_Click(object sender, RoutedEventArgs e) => ReloadTxtInSlot(_slotB);
+
+    private void ReloadTxtInSlot(SlotContext slot)
+    {
+        if (string.IsNullOrWhiteSpace(slot.LoadedTxtPath) || !File.Exists(slot.LoadedTxtPath))
+        {
+            SetStatusError($"Slot {slot.SlotTag} 尚未載入可重載的 .txt 檔案。");
+            return;
+        }
+
+        if (slot.IsDirty)
+        {
+            MessageBoxResult confirm = MessageBox.Show(
+                $"Slot {slot.SlotTag} 有尚未儲存的編輯變更，重新載入將會捨棄目前修改，確定要從硬碟重讀嗎？",
+                "確認重載 .txt",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
+        int? prevFrameId = slot.ListFrames.SelectedItem is FrameListEntry curEntry ? curEntry.Id : null;
+        LoadTxtIntoSlot(slot, slot.LoadedTxtPath, preserveViewState: true, targetFrameId: prevFrameId);
+    }
+
     private void BtnOpenRootA_Click(object sender, RoutedEventArgs e) => BrowseSpriteRoot(_slotA);
     private void BtnOpenRootB_Click(object sender, RoutedEventArgs e) => BrowseSpriteRoot(_slotB);
 
@@ -389,7 +415,11 @@ public partial class FrameInspectorView : UserControl
         }
     }
 
-    private void LoadTxtIntoSlot(SlotContext slot, string filePath)
+    private void LoadTxtIntoSlot(
+        SlotContext slot,
+        string filePath,
+        bool preserveViewState = false,
+        int? targetFrameId = null)
     {
         StopPlayback(slot);
         try
@@ -424,7 +454,23 @@ public partial class FrameInspectorView : UserControl
                 slot.SpriteRootDir = _spriteService.TryAutoDetectRootDirectory(filePath, doc.Header);
             }
 
-            PopulateFrameList(slot, selectIndex: 0);
+            slot.FrameIndexById.Clear();
+            for (int idx = 0; idx < doc.Frames.Count; idx++)
+            {
+                slot.FrameIndexById[doc.Frames[idx].Id] = idx;
+            }
+
+            int selectIdx = 0;
+            if (targetFrameId.HasValue && slot.FrameIndexById.TryGetValue(targetFrameId.Value, out int foundIdx))
+            {
+                selectIdx = foundIdx;
+            }
+
+            PopulateFrameList(slot, selectIdx);
+            if (slot.ListFrames.SelectedItem != null)
+            {
+                slot.ListFrames.ScrollIntoView(slot.ListFrames.SelectedItem);
+            }
 
             if (slot == _slotA)
             {
@@ -432,12 +478,23 @@ public partial class FrameInspectorView : UserControl
             }
 
             string? imgWarning = RenderCurrentFrame(slot);
-            FitView(slot, includeOverlayBounds: false);
+            if (!preserveViewState)
+            {
+                FitView(slot, includeOverlayBounds: false);
+            }
 
             string fmtName = doc.Format == Lf2DataFormat.Remastered ? "LF2R 新版" : "經典舊版";
             string firstSheetPath = doc.Header.Sheets.Count > 0 ? doc.Header.Sheets[0].Path : "（無圖集定義）";
 
-            if (imgWarning != null)
+            if (preserveViewState)
+            {
+                int curId = doc.Frames[selectIdx].Id;
+                if (imgWarning != null)
+                    SetStatusError($"Slot {slot.SlotTag} 已重載 [{fmtName}] {Path.GetFileName(filePath)}（停留在 f{curId}），但{imgWarning}。");
+                else
+                    SetStatusSuccess($"Slot {slot.SlotTag} 已重新載入：{Path.GetFileName(filePath)}（停留在 f{curId}）。");
+            }
+            else if (imgWarning != null)
             {
                 SetStatusError($"Slot {slot.SlotTag} 已載入 [{fmtName}] {doc.Header.Name}（共 {doc.Frames.Count} 格）。{imgWarning}，請點「圖檔根目錄...」依此路徑設定圖檔目錄。");
             }
@@ -648,12 +705,10 @@ public partial class FrameInspectorView : UserControl
                      curIdx + 1 < total &&
                      string.Equals(slot.Document.Frames[curIdx + 1].DisplayName, slot.PlayAnchorActionName, StringComparison.Ordinal))
             {
-                // 處理 walking (next 999) / running (next 0) / falling 等同動作連續影格
                 nextIdx = curIdx + 1;
             }
             else
             {
-                // 動作結束時回到按下播放的起點循環
                 slot.PlayUsedNextChain = false;
                 nextIdx = Math.Clamp(slot.PlayAnchorIndex, 0, total - 1);
             }
@@ -761,7 +816,7 @@ public partial class FrameInspectorView : UserControl
         HandlePanMouseUp(_slotA);
     }
 
-    private void ViewportB_MouseUp(object sender, MouseEventArgs e) => HandlePanMouseUp(_slotB);
+    private void ViewportB_MouseUp(object sender, MouseButtonEventArgs e) => HandlePanMouseUp(_slotB);
 
     private static void HandlePanMouseUp(SlotContext slot)
     {
@@ -810,7 +865,6 @@ public partial class FrameInspectorView : UserControl
         double lx = overlayPos.X / scale;
         double ly = overlayPos.Y / scale;
 
-        // 1. 優先檢查目前已選取框的 8 向邊角
         if (ListEditTargets.SelectedItem is EditTargetItem curSel &&
             (curSel.Kind == EditTargetKind.Body || curSel.Kind == EditTargetKind.Itr))
         {
@@ -828,7 +882,6 @@ public partial class FrameInspectorView : UserControl
             }
         }
 
-        // 2. Center 十字圓點
         if (ChkShowCenter.IsChecked == true &&
             Math.Abs(lx - frame.CenterX) <= tol &&
             Math.Abs(ly - frame.CenterY) <= tol)
@@ -836,7 +889,6 @@ public partial class FrameInspectorView : UserControl
             return (DragOperation.MoveCenter, new EditTargetItem(EditTargetKind.Center, 0, string.Empty), frame.CenterX, frame.CenterY, 0, 0);
         }
 
-        // 3. Points (bp / w / c / o)
         if (ChkShowPoints.IsChecked == true)
         {
             for (int p = 0; p < frame.Points.Count; p++)
@@ -849,7 +901,6 @@ public partial class FrameInspectorView : UserControl
             }
         }
 
-        // 4. itr 與 bdy 框內部 (含邊界命中)
         if (ChkShowItr.IsChecked == true)
         {
             for (int i = frame.Itrs.Count - 1; i >= 0; i--)
@@ -1040,7 +1091,6 @@ public partial class FrameInspectorView : UserControl
 
         if (updated != null)
         {
-            // 拖曳期間只改記憶體與重繪 Overlay，零字串解析、零重新裁圖，保持高幀率
             var frames = slot.Document.Frames.ToList();
             frames[curIdx] = updated;
             slot.Document = slot.Document with { Frames = frames };
@@ -1143,7 +1193,6 @@ public partial class FrameInspectorView : UserControl
             slot.Viewport.ReleaseMouseCapture();
         }
 
-        // 放開滑鼠後才一次性局部修補 .txt
         if (prevOp != DragOperation.None && pending != null && target != null)
         {
             CommitFrameTextPatch(pending, target.Kind, target.Index);
@@ -1229,14 +1278,19 @@ public partial class FrameInspectorView : UserControl
         TxtEditKind.Text = string.Empty;
         TxtEditInjury.Text = string.Empty;
         TxtEditFall.Text = string.Empty;
+        TxtEditBdefend.Text = string.Empty;
         TxtEditDvx.Text = string.Empty;
         TxtEditDvy.Text = string.Empty;
+        TxtEditVrest.Text = string.Empty;
+        TxtEditArest.Text = string.Empty;
+        TxtEditEffect.Text = string.Empty;
+        TxtEditZwidth.Text = string.Empty;
 
         bool enableXY = false;
         bool enableWH = false;
         bool enableKind = false;
         bool enableItrAttrs = false;
-        bool canDelete = false;
+        bool canCopyOrDelete = false;
 
         if (_slotA.Document != null &&
             _slotA.ListFrames.SelectedIndex >= 0 &&
@@ -1253,7 +1307,7 @@ public partial class FrameInspectorView : UserControl
 
                 case EditTargetKind.Body when item.Index < f.Bodies.Count:
                     Lf2Box b = f.Bodies[item.Index];
-                    enableXY = enableWH = enableKind = canDelete = true;
+                    enableXY = enableWH = enableKind = canCopyOrDelete = true;
                     TxtEditX.Text = b.X.ToString(CultureInfo.InvariantCulture);
                     TxtEditY.Text = b.Y.ToString(CultureInfo.InvariantCulture);
                     TxtEditW.Text = b.W.ToString(CultureInfo.InvariantCulture);
@@ -1263,7 +1317,7 @@ public partial class FrameInspectorView : UserControl
 
                 case EditTargetKind.Itr when item.Index < f.Itrs.Count:
                     Lf2Box itr = f.Itrs[item.Index];
-                    enableXY = enableWH = enableKind = enableItrAttrs = canDelete = true;
+                    enableXY = enableWH = enableKind = enableItrAttrs = canCopyOrDelete = true;
                     TxtEditX.Text = itr.X.ToString(CultureInfo.InvariantCulture);
                     TxtEditY.Text = itr.Y.ToString(CultureInfo.InvariantCulture);
                     TxtEditW.Text = itr.W.ToString(CultureInfo.InvariantCulture);
@@ -1271,8 +1325,13 @@ public partial class FrameInspectorView : UserControl
                     TxtEditKind.Text = itr.Kind.ToString(CultureInfo.InvariantCulture);
                     TxtEditInjury.Text = (itr.Injury ?? 0).ToString(CultureInfo.InvariantCulture);
                     TxtEditFall.Text = (itr.Fall ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditBdefend.Text = (itr.Bdefend ?? 0).ToString(CultureInfo.InvariantCulture);
                     TxtEditDvx.Text = (itr.Dvx ?? 0).ToString(CultureInfo.InvariantCulture);
                     TxtEditDvy.Text = (itr.Dvy ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditVrest.Text = (itr.Vrest ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditArest.Text = (itr.Arest ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditEffect.Text = (itr.Effect ?? 0).ToString(CultureInfo.InvariantCulture);
+                    TxtEditZwidth.Text = (itr.Zwidth ?? 0).ToString(CultureInfo.InvariantCulture);
                     break;
 
                 case EditTargetKind.Point when item.Index < f.Points.Count:
@@ -1293,9 +1352,17 @@ public partial class FrameInspectorView : UserControl
         TxtEditKind.IsEnabled = enableKind;
         TxtEditInjury.IsEnabled = enableItrAttrs;
         TxtEditFall.IsEnabled = enableItrAttrs;
+        TxtEditBdefend.IsEnabled = enableItrAttrs;
         TxtEditDvx.IsEnabled = enableItrAttrs;
         TxtEditDvy.IsEnabled = enableItrAttrs;
-        BtnDeleteTarget.IsEnabled = canDelete;
+        TxtEditVrest.IsEnabled = enableItrAttrs;
+        TxtEditArest.IsEnabled = enableItrAttrs;
+        TxtEditEffect.IsEnabled = enableItrAttrs;
+        TxtEditZwidth.IsEnabled = enableItrAttrs;
+
+        BtnDuplicateTarget.IsEnabled = canCopyOrDelete;
+        BtnMirrorTarget.IsEnabled = canCopyOrDelete;
+        BtnDeleteTarget.IsEnabled = canCopyOrDelete;
 
         _suppressEditorFields = false;
     }
@@ -1338,8 +1405,13 @@ public partial class FrameInspectorView : UserControl
                     !TryParseInt(TxtEditKind.Text, out int ik) ||
                     !TryParseInt(TxtEditInjury.Text, out int inj) ||
                     !TryParseInt(TxtEditFall.Text, out int fall) ||
+                    !TryParseInt(TxtEditBdefend.Text, out int bdef) ||
                     !TryParseInt(TxtEditDvx.Text, out int dvx) ||
-                    !TryParseInt(TxtEditDvy.Text, out int dvy))
+                    !TryParseInt(TxtEditDvy.Text, out int dvy) ||
+                    !TryParseInt(TxtEditVrest.Text, out int vrest) ||
+                    !TryParseInt(TxtEditArest.Text, out int arest) ||
+                    !TryParseInt(TxtEditEffect.Text, out int eff) ||
+                    !TryParseInt(TxtEditZwidth.Text, out int zw))
                     return;
                 iw = Math.Max(1, iw);
                 ih = Math.Max(1, ih);
@@ -1347,8 +1419,10 @@ public partial class FrameInspectorView : UserControl
                 var itrs = f.Itrs.ToList();
                 Lf2Box oldI = itrs[item.Index];
                 if (oldI.X == x && oldI.Y == y && oldI.W == iw && oldI.H == ih && oldI.Kind == ik &&
-                    (oldI.Injury ?? 0) == inj && (oldI.Fall ?? 0) == fall &&
-                    (oldI.Dvx ?? 0) == dvx && (oldI.Dvy ?? 0) == dvy)
+                    (oldI.Injury ?? 0) == inj && (oldI.Fall ?? 0) == fall && (oldI.Bdefend ?? 0) == bdef &&
+                    (oldI.Dvx ?? 0) == dvx && (oldI.Dvy ?? 0) == dvy &&
+                    (oldI.Vrest ?? 0) == vrest && (oldI.Arest ?? 0) == arest &&
+                    (oldI.Effect ?? 0) == eff && (oldI.Zwidth ?? 0) == zw)
                     return;
 
                 itrs[item.Index] = oldI with
@@ -1360,8 +1434,13 @@ public partial class FrameInspectorView : UserControl
                     H = ih,
                     Injury = inj == 0 ? null : inj,
                     Fall = fall == 0 ? null : fall,
+                    Bdefend = bdef == 0 ? null : bdef,
                     Dvx = dvx == 0 ? null : dvx,
-                    Dvy = dvy == 0 ? null : dvy
+                    Dvy = dvy == 0 ? null : dvy,
+                    Vrest = vrest == 0 ? null : vrest,
+                    Arest = arest == 0 ? null : arest,
+                    Effect = eff == 0 ? null : eff,
+                    Zwidth = zw == 0 ? null : zw
                 };
                 updated = f with { Itrs = itrs };
                 break;
@@ -1405,6 +1484,52 @@ public partial class FrameInspectorView : UserControl
         itrs.Add(new Lf2Box(Kind: 0, X: f.CenterX, Y: Math.Max(0, f.CenterY - 50), W: 40, H: 30, Dvx: 5, Fall: 20, Bdefend: 16, Injury: 20));
         Lf2Frame updated = f with { Itrs = itrs };
         ApplyFrameMutation(updated, EditTargetKind.Itr, itrs.Count - 1, pushUndo: true);
+    }
+
+    private void BtnDuplicateTarget_Click(object sender, RoutedEventArgs e) => DuplicateSelectedTarget(mirror: false);
+    private void BtnMirrorTarget_Click(object sender, RoutedEventArgs e) => DuplicateSelectedTarget(mirror: true);
+
+    private void DuplicateSelectedTarget(bool mirror)
+    {
+        if (_slotA.Document == null || _slotA.ListFrames.SelectedIndex < 0) return;
+        if (ListEditTargets.SelectedItem is not EditTargetItem item) return;
+
+        Lf2Frame f = _slotA.Document.Frames[_slotA.ListFrames.SelectedIndex];
+
+        if (item.Kind == EditTargetKind.Body && item.Index < f.Bodies.Count)
+        {
+            Lf2Box src = f.Bodies[item.Index];
+            int newX = mirror ? (2 * f.CenterX - (src.X + src.W)) : src.X;
+            Lf2Box copy = src with
+            {
+                X = newX,
+                ExtraAttrs = src.ExtraAttrs?.ToList()
+            };
+
+            var bdys = f.Bodies.ToList();
+            int insertIdx = item.Index + 1;
+            bdys.Insert(insertIdx, copy);
+            ApplyFrameMutation(f with { Bodies = bdys }, EditTargetKind.Body, insertIdx, pushUndo: true);
+            SetStatusSuccess(mirror ? "已鏡像複製 bdy。" : "已複製 bdy。");
+        }
+        else if (item.Kind == EditTargetKind.Itr && item.Index < f.Itrs.Count)
+        {
+            Lf2Box src = f.Itrs[item.Index];
+            int newX = mirror ? (2 * f.CenterX - (src.X + src.W)) : src.X;
+            int? newDvx = (mirror && src.Dvx.HasValue) ? -src.Dvx.Value : src.Dvx;
+            Lf2Box copy = src with
+            {
+                X = newX,
+                Dvx = newDvx,
+                ExtraAttrs = src.ExtraAttrs?.ToList()
+            };
+
+            var itrs = f.Itrs.ToList();
+            int insertIdx = item.Index + 1;
+            itrs.Insert(insertIdx, copy);
+            ApplyFrameMutation(f with { Itrs = itrs }, EditTargetKind.Itr, insertIdx, pushUndo: true);
+            SetStatusSuccess(mirror ? "已以 CenterX 鏡像複製 itr 並反轉 dvx。" : "已複製 itr。");
+        }
     }
 
     private void BtnDeleteTarget_Click(object sender, RoutedEventArgs e)
@@ -1526,7 +1651,7 @@ public partial class FrameInspectorView : UserControl
         _suppressEditorList = true;
         items[listIdx] = items[listIdx] with { Label = newLabel };
         ListEditTargets.Items.Refresh();
-        ListEditTargets.SelectedIndex = listIdx;   // 還原選取狀態
+        ListEditTargets.SelectedIndex = listIdx;
         _suppressEditorList = false;
     }
 
@@ -1763,6 +1888,8 @@ public partial class FrameInspectorView : UserControl
 
         slot.CanvasHost.Width = hostW;
         slot.CanvasHost.Height = hostH;
+        Canvas.SetLeft(slot.CanvasHost, -hostW / 2.0);
+        Canvas.SetTop(slot.CanvasHost, -hostH / 2.0);
         slot.Overlay.Width = hostW;
         slot.Overlay.Height = hostH;
 
@@ -1782,7 +1909,6 @@ public partial class FrameInspectorView : UserControl
 
         DrawOverlay(slot.Overlay, frame, slot.CurrentHostW, slot.CurrentHostH, slot.CurrentDrawScale, selectedEdit);
 
-        // 若正在手拉新框，疊上預覽框線
         if (slot == _slotA && _dragOp == DragOperation.DrawNewBox)
         {
             int x = Math.Min(_drawStartX, _drawCurX);

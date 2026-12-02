@@ -70,12 +70,14 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="A 設定檔：" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBox Grid.Column="1" x:Name="TxtFilePathA" IsReadOnly="True" VerticalContentAlignment="Center"
                                  Padding="5,3" Text="（將 .txt 拖入此區，或點右側開啟）"/>
                         <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0" Click="BtnOpenTxtA_Click"/>
-                        <Button Grid.Column="3" Content="圖檔根目錄..." Margin="6,0,0,0" Click="BtnOpenRootA_Click"/>
+                        <Button Grid.Column="3" Content="重載" Padding="8,3" Margin="4,0,0,0" ToolTip="從硬碟重新讀取目前的 .txt 並停留在當前影格" Click="BtnReloadTxtA_Click"/>
+                        <Button Grid.Column="4" Content="圖檔根目錄..." Margin="4,0,0,0" Click="BtnOpenRootA_Click"/>
                     </Grid>
 
                     <Grid Grid.Row="1" Margin="0,0,0,8">
@@ -114,8 +116,9 @@
                                     MouseLeftButtonDown="ViewportA_MouseDown"
                                     MouseMove="ViewportA_MouseMove"
                                     MouseLeftButtonUp="ViewportA_MouseUp">
-                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Canvas HorizontalAlignment="Center" VerticalAlignment="Center" Width="0" Height="0">
                                     <Grid x:Name="CanvasHostA" Width="90" Height="90" Background="#1B1B20"
+                                          Canvas.Left="-45" Canvas.Top="-45"
                                           RenderTransformOrigin="0.5,0.5">
                                         <Grid.RenderTransform>
                                             <TransformGroup>
@@ -127,7 +130,7 @@
                                                RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                                         <Canvas x:Name="OverlayA" IsHitTestVisible="False"/>
                                     </Grid>
-                                </Grid>
+                                </Canvas>
                             </Border>
 
                             <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
@@ -173,9 +176,13 @@
                     </WrapPanel>
 
                     <WrapPanel Grid.Row="2" Margin="0,0,0,6">
-                        <Button Content="+ bdy" Padding="7,2" Margin="0,0,4,0" Click="BtnAddBdy_Click"/>
-                        <Button Content="+ itr" Padding="7,2" Margin="0,0,4,0" Click="BtnAddItr_Click"/>
-                        <Button x:Name="BtnDeleteTarget" Content="刪除選取" Padding="7,2" Click="BtnDeleteTarget_Click"/>
+                        <Button Content="+ bdy" Padding="6,2" Margin="0,0,4,4" Click="BtnAddBdy_Click"/>
+                        <Button Content="+ itr" Padding="6,2" Margin="0,0,4,4" Click="BtnAddItr_Click"/>
+                        <Button x:Name="BtnDuplicateTarget" Content="複製" Padding="6,2" Margin="0,0,4,4"
+                                ToolTip="完整複製目前選取的 bdy 或 itr" Click="BtnDuplicateTarget_Click"/>
+                        <Button x:Name="BtnMirrorTarget" Content="鏡像" Padding="6,2" Margin="0,0,4,4"
+                                ToolTip="以 CenterX 為軸左右鏡像複製選取框，並自動反轉 itr 的 dvx" Click="BtnMirrorTarget_Click"/>
+                        <Button x:Name="BtnDeleteTarget" Content="刪除" Padding="6,2" Margin="0,0,0,4" Click="BtnDeleteTarget_Click"/>
                     </WrapPanel>
 
                     <ListBox Grid.Row="3" x:Name="ListEditTargets"
@@ -183,79 +190,114 @@
                              FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,8"
                              SelectionChanged="ListEditTargets_SelectionChanged"/>
 
-                    <StackPanel Grid.Row="4" Margin="0,0,0,8">
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="46"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="42"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="X：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="TxtEditX" Padding="4,3" Margin="0,0,6,0"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                            <TextBlock Grid.Column="2" Text="Y：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="3" x:Name="TxtEditY" Padding="4,3"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                        </Grid>
+                    <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto" MaxHeight="240" Margin="0,0,0,8">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="X：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditX" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="Y：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditY" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
 
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="46"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="42"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="W：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="TxtEditW" Padding="4,3" Margin="0,0,6,0"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                            <TextBlock Grid.Column="2" Text="H：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="3" x:Name="TxtEditH" Padding="4,3"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                        </Grid>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="W：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditW" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="H：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditH" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
 
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="46"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="42"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="kind：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="TxtEditKind" Padding="4,3" Margin="0,0,6,0"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                            <TextBlock Grid.Column="2" Text="inj：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="3" x:Name="TxtEditInjury" Padding="4,3"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                        </Grid>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="kind：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditKind" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="inj：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditInjury" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
 
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="46"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="42"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="fall：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="TxtEditFall" Padding="4,3" Margin="0,0,6,0"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                            <TextBlock Grid.Column="2" Text="dvx：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="3" x:Name="TxtEditDvx" Padding="4,3"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                        </Grid>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="fall：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditFall" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="bdef：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditBdefend" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
 
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="46"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="42"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="dvy：" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" x:Name="TxtEditDvy" Padding="4,3" Margin="0,0,6,0"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
-                        </Grid>
-                    </StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="dvx：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditDvx" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="dvy：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditDvy" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="vrest：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditVrest" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="arest：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditArest" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="46"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="48"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="effect：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="TxtEditEffect" Padding="4,2" Margin="0,0,6,0"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                                <TextBlock Grid.Column="2" Text="zwidth：" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="3" x:Name="TxtEditZwidth" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True" TextChanged="EditField_TextChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
 
                     <Grid Grid.Row="5">
                         <Grid.ColumnDefinitions>
@@ -289,12 +331,14 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="B 對照檔：" VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <TextBox Grid.Column="1" x:Name="TxtFilePathB" IsReadOnly="True" VerticalContentAlignment="Center"
                                  Padding="5,3" Text="（將對照 .txt 拖入此區，或點右側開啟）"/>
                         <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0" Click="BtnOpenTxtB_Click"/>
-                        <Button Grid.Column="3" Content="圖檔根目錄..." Margin="6,0,0,0" Click="BtnOpenRootB_Click"/>
+                        <Button Grid.Column="3" Content="重載" Padding="8,3" Margin="4,0,0,0" ToolTip="從硬碟重新讀取目前的對照 .txt" Click="BtnReloadTxtB_Click"/>
+                        <Button Grid.Column="4" Content="圖檔根目錄..." Margin="4,0,0,0" Click="BtnOpenRootB_Click"/>
                     </Grid>
 
                     <Grid Grid.Row="1" Margin="0,0,0,8">
@@ -333,8 +377,9 @@
                                     MouseLeftButtonDown="ViewportB_MouseDown"
                                     MouseMove="ViewportB_MouseMove"
                                     MouseLeftButtonUp="ViewportB_MouseUp">
-                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Canvas HorizontalAlignment="Center" VerticalAlignment="Center" Width="0" Height="0">
                                     <Grid x:Name="CanvasHostB" Width="90" Height="90" Background="#1B1B20"
+                                          Canvas.Left="-45" Canvas.Top="-45"
                                           RenderTransformOrigin="0.5,0.5">
                                         <Grid.RenderTransform>
                                             <TransformGroup>
@@ -346,7 +391,7 @@
                                                RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                                         <Canvas x:Name="OverlayB" IsHitTestVisible="False"/>
                                     </Grid>
-                                </Grid>
+                                </Canvas>
                             </Border>
 
                             <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"

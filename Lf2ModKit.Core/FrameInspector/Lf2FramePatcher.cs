@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Lf2ModKit.Core.FrameInspector;
@@ -69,7 +68,6 @@ public static class Lf2FramePatcher
 
             if (t.StartsWith("<", StringComparison.Ordinal) && t.EndsWith(">", StringComparison.Ordinal))
             {
-                // 子區塊 (<bp>, <w>, <b>, <i>, <c>, <o>) 由下方統一依最新狀態重新輸出
                 continue;
             }
 
@@ -157,9 +155,8 @@ public static class Lf2FramePatcher
                 continue;
             }
 
-            // 若原本沒有 centerx/y，遇見 hit_* 或 mp 前先補入
-            if ((key.StartsWith("hit_", StringComparison.OrdinalIgnoreCase) ||
-                 key.Equals("mp", StringComparison.OrdinalIgnoreCase)))
+            if (key.StartsWith("hit_", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("mp", StringComparison.OrdinalIgnoreCase))
             {
                 if (!insertedCx && centerX != defaultCx)
                 {
@@ -265,6 +262,7 @@ public static class Lf2FramePatcher
         AppendOptionalInt(parts, "bdefend", itr.Bdefend);
         AppendOptionalInt(parts, "injury", itr.Injury);
         AppendOptionalInt(parts, "effect", itr.Effect);
+        AppendOptionalInt(parts, "zwidth", itr.Zwidth);
 
         if (itr.ExtraAttrs != null)
         {
@@ -406,14 +404,15 @@ public static class Lf2FramePatcher
             $"h: {itr.H}"
         };
 
-        if (itr.Dvx.HasValue) parts.Add($"dvx: {itr.Dvx.Value}");
-        if (itr.Dvy.HasValue) parts.Add($"dvy: {itr.Dvy.Value}");
-        if (itr.Fall.HasValue) parts.Add($"fall: {itr.Fall.Value}");
-        if (itr.Arest.HasValue) parts.Add($"arest: {itr.Arest.Value}");
-        if (itr.Vrest.HasValue) parts.Add($"vrest: {itr.Vrest.Value}");
-        if (itr.Bdefend.HasValue) parts.Add($"bdefend: {itr.Bdefend.Value}");
-        if (itr.Injury.HasValue) parts.Add($"injury: {itr.Injury.Value}");
-        if (itr.Effect.HasValue) parts.Add($"effect: {itr.Effect.Value}");
+        if (itr.Dvx.HasValue && itr.Dvx.Value != 0) parts.Add($"dvx: {itr.Dvx.Value}");
+        if (itr.Dvy.HasValue && itr.Dvy.Value != 0) parts.Add($"dvy: {itr.Dvy.Value}");
+        if (itr.Fall.HasValue && itr.Fall.Value != 0) parts.Add($"fall: {itr.Fall.Value}");
+        if (itr.Arest.HasValue && itr.Arest.Value != 0) parts.Add($"arest: {itr.Arest.Value}");
+        if (itr.Vrest.HasValue && itr.Vrest.Value != 0) parts.Add($"vrest: {itr.Vrest.Value}");
+        if (itr.Bdefend.HasValue && itr.Bdefend.Value != 0) parts.Add($"bdefend: {itr.Bdefend.Value}");
+        if (itr.Injury.HasValue && itr.Injury.Value != 0) parts.Add($"injury: {itr.Injury.Value}");
+        if (itr.Effect.HasValue && itr.Effect.Value != 0) parts.Add($"effect: {itr.Effect.Value}");
+        if (itr.Zwidth.HasValue && itr.Zwidth.Value != 0) parts.Add($"zwidth: {itr.Zwidth.Value}");
 
         if (itr.ExtraAttrs != null)
         {
