@@ -1,11 +1,13 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Lf2ModKit.Core.LegacyConverter;
 
@@ -25,13 +27,18 @@ public partial class LegacyConverterView : UserControl
     private bool _suppressSourceChanged;
     private bool _showingReferencesTab;
     private string? _loadedFilePath;
-    private string? _loadedFolderPath;
+    private string? _lastExportParentDir;
+
+    private string? _lastOutputTargetPath;
+    private bool _lastOutputIsFolder;
+    private DispatcherTimer? _exportFeedbackTimer;
 
     public LegacyConverterView()
     {
         InitializeComponent();
         _isInitialized = true;
         UpdateRightTabVisuals();
+        UpdatePackOptionVisuals();
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
@@ -61,13 +68,13 @@ public partial class LegacyConverterView : UserControl
         e.Handled = true;
         string target = paths[0];
 
-        if (Directory.Exists(target))
-        {
-            LoadFolder(target);
-        }
-        else if (File.Exists(target))
+        if (File.Exists(target))
         {
             LoadSingleFile(target);
+        }
+        else if (Directory.Exists(target))
+        {
+            SetStatusError("請拖入單一 .txt 檔案；若要設定「資源搜尋目錄」，請勾選打包選項後點「選擇目錄...」。");
         }
     }
 
@@ -85,25 +92,30 @@ public partial class LegacyConverterView : UserControl
         }
     }
 
-    private void BtnOpenFolder_Click(object sender, RoutedEventArgs e)
+    private void BtnBrowsePackRoot_Click(object sender, RoutedEventArgs e)
     {
+        string? initDir = !string.IsNullOrWhiteSpace(TxtPackSourceRoot.Text) && Directory.Exists(TxtPackSourceRoot.Text)
+            ? TxtPackSourceRoot.Text
+            : (_loadedFilePath != null ? Path.GetDirectoryName(_loadedFilePath) : null);
+
         var dlg = new OpenFolderDialog
         {
-            Title = "選擇包含經典版 .txt 的來源資料夾"
+            Title = "選擇舊版／LF2 資源搜尋根目錄（設定後切換其他 .txt 不會被覆蓋）",
+            InitialDirectory = initDir
         };
 
         if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
         {
-            LoadFolder(dlg.FolderName);
+            TxtPackSourceRoot.Text = dlg.FolderName;
+            SetStatusSuccess($"資源搜尋目錄已設為：{dlg.FolderName}");
         }
     }
 
     private void BtnClearSource_Click(object sender, RoutedEventArgs e)
     {
         _loadedFilePath = null;
-        _loadedFolderPath = null;
-        TxtSourcePath.Text = "（未指定檔案或資料夾，可將 .txt 或資料夾拖入視窗，或直接貼在下方左側欄）";
-        BtnExport.Content = "另存...";
+        TxtSourcePath.Text = "（未指定檔案，可將 .txt 拖入視窗，或直接貼在下方左側欄）";
+        ResetExportFeedbackImmediate();
 
         _suppressSourceChanged = true;
         TxtSource.Clear();
@@ -111,7 +123,7 @@ public partial class LegacyConverterView : UserControl
 
         TxtOutput.Clear();
         TxtReferences.Clear();
-        BtnTabRefs.Content = "引用資源清單 (0)";
+        BtnTabRefs.Content = "資源清單 (0)";
         TxtDetectSummary.Text = "偵測資訊：等待輸入來源...";
         SetStatusSuccess("已清空來源與預覽內容。");
     }
@@ -158,10 +170,118 @@ public partial class LegacyConverterView : UserControl
         }
     }
 
+    private void PackOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitialized) return;
+        ResetExportFeedbackImmediate();
+        UpdatePackOptionVisuals();
+        if (ChkPackAssets.IsChecked == true)
+        {
+            AutoFillPackSourceRootIfEmpty();
+        }
+    }
+
+    private void UpdatePackOptionVisuals()
+    {
+        if (!_isInitialized) return;
+        bool pack = ChkPackAssets.IsChecked == true;
+        RowPackRoot.Visibility = pack ? Visibility.Visible : Visibility.Collapsed;
+        UpdateExportButtonText();
+    }
+
+    private void UpdateExportButtonText()
+    {
+        if (!_isInitialized) return;
+        BtnExport.Content = ChkPackAssets.IsChecked == true ? "另存+打包..." : "另存...";
+    }
+
+    private void ShowExportFeedback(string label, bool isWarning)
+    {
+        if (_exportFeedbackTimer == null)
+        {
+            _exportFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
+            _exportFeedbackTimer.Tick += (_, _) => ResetExportFeedbackImmediate();
+        }
+        else
+        {
+            _exportFeedbackTimer.Stop();
+        }
+
+        BtnExport.IsHitTestVisible = false;
+        BtnExport.Content = label;
+        BtnExport.Background = isWarning ? ErrorBg : SuccessBg;
+        BtnExport.BorderBrush = isWarning ? ErrorFg : SuccessFg;
+        BtnExport.Foreground = isWarning ? ErrorFg : SuccessFg;
+        BtnExport.FontWeight = FontWeights.Bold;
+
+        _exportFeedbackTimer.Start();
+    }
+
+    private void ResetExportFeedbackImmediate()
+    {
+        if (_exportFeedbackTimer != null)
+        {
+            _exportFeedbackTimer.Stop();
+        }
+
+        BtnExport.IsHitTestVisible = true;
+        BtnExport.ClearValue(BackgroundProperty);
+        BtnExport.ClearValue(BorderBrushProperty);
+        BtnExport.ClearValue(ForegroundProperty);
+        BtnExport.FontWeight = FontWeights.Normal;
+        UpdateExportButtonText();
+    }
+
+    private void AutoFillPackSourceRootIfEmpty()
+    {
+        if (!string.IsNullOrWhiteSpace(TxtPackSourceRoot.Text) &&
+            Directory.Exists(TxtPackSourceRoot.Text.Trim()))
+        {
+            return;
+        }
+
+        string? startDir = _loadedFilePath != null ? Path.GetDirectoryName(_loadedFilePath) : null;
+        if (string.IsNullOrWhiteSpace(startDir)) return;
+
+        string? detected = TryAutoDetectAssetRoot(startDir);
+        if (!string.IsNullOrWhiteSpace(detected))
+        {
+            TxtPackSourceRoot.Text = detected;
+        }
+    }
+
+    private static string? TryAutoDetectAssetRoot(string startDir)
+    {
+        string? cur = startDir;
+        for (int depth = 0; depth < 6 && !string.IsNullOrEmpty(cur); depth++)
+        {
+            if (Directory.Exists(Path.Combine(cur, "sprite")) &&
+                Directory.Exists(Path.Combine(cur, "data")))
+            {
+                return cur;
+            }
+            cur = Path.GetDirectoryName(cur);
+        }
+
+        cur = startDir;
+        for (int depth = 0; depth < 6 && !string.IsNullOrEmpty(cur); depth++)
+        {
+            if (Directory.Exists(Path.Combine(cur, "sprite")) ||
+                Directory.Exists(Path.Combine(cur, "data")) ||
+                Directory.Exists(Path.Combine(cur, "_res_pngs")))
+            {
+                return cur;
+            }
+            cur = Path.GetDirectoryName(cur);
+        }
+
+        return startDir;
+    }
+
     private void BtnCopyOutput_Click(object sender, RoutedEventArgs e)
     {
         string textToCopy = _showingReferencesTab ? TxtReferences.Text : TxtOutput.Text;
-        string label = _showingReferencesTab ? "引用資源清單" : "右側結果";
+        string label = _showingReferencesTab ? "資源清單" : "右側結果";
 
         if (string.IsNullOrEmpty(textToCopy))
         {
@@ -175,17 +295,8 @@ public partial class LegacyConverterView : UserControl
 
     private void BtnExport_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryBuildOptions(out LegacyConvertOptions? options, out string? error))
-        {
-            SetStatusError(error!);
+        if (_exportFeedbackTimer?.IsEnabled == true)
             return;
-        }
-
-        if (_loadedFolderPath != null)
-        {
-            RunBatchExport(options!);
-            return;
-        }
 
         if (string.IsNullOrEmpty(TxtOutput.Text))
         {
@@ -193,8 +304,14 @@ public partial class LegacyConverterView : UserControl
             return;
         }
 
+        if (ChkPackAssets.IsChecked == true)
+        {
+            RunPackToApp();
+            return;
+        }
+
         string defaultName = _loadedFilePath != null
-            ? LegacyConverterService.GetSuggestedOutputFileName(Path.GetFileName(_loadedFilePath))
+            ? LegacyConverterService.GetRemasteredAppTxtFileName(Path.GetFileName(_loadedFilePath))
             : "converted-r.txt";
 
         var dlg = new SaveFileDialog
@@ -210,6 +327,11 @@ public partial class LegacyConverterView : UserControl
             try
             {
                 File.WriteAllText(dlg.FileName, TxtOutput.Text, Utf8NoBom);
+                _lastOutputTargetPath = dlg.FileName;
+                _lastOutputIsFolder = false;
+                BtnOpenOutputFolder.IsEnabled = true;
+
+                ShowExportFeedback("已儲存!", isWarning: false);
                 SetStatusSuccess($"已匯出至：{dlg.FileName}");
             }
             catch (Exception ex)
@@ -219,18 +341,129 @@ public partial class LegacyConverterView : UserControl
         }
     }
 
+    private void BtnOpenOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastOutputTargetPath))
+        {
+            SetStatusError("尚未進行任何儲存或打包。");
+            return;
+        }
+
+        try
+        {
+            if (_lastOutputIsFolder)
+            {
+                if (!Directory.Exists(_lastOutputTargetPath))
+                {
+                    SetStatusError($"找不到輸出資料夾：{_lastOutputTargetPath}");
+                    return;
+                }
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_lastOutputTargetPath}\"") { UseShellExecute = true });
+            }
+            else if (File.Exists(_lastOutputTargetPath))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastOutputTargetPath}\"") { UseShellExecute = true });
+            }
+            else
+            {
+                string? parent = Path.GetDirectoryName(_lastOutputTargetPath);
+                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{parent}\"") { UseShellExecute = true });
+                }
+                else
+                {
+                    SetStatusError($"找不到輸出路徑：{_lastOutputTargetPath}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SetStatusError($"開啟資料夾失敗：{ex.Message}");
+        }
+    }
+
+    private void RunPackToApp()
+    {
+        if (string.IsNullOrWhiteSpace(TxtOutput.Text))
+        {
+            SetStatusError("請先載入或貼上舊版內容並產生轉換結果。");
+            return;
+        }
+
+        string sourceRoot = TxtPackSourceRoot.Text.Trim();
+        if (string.IsNullOrEmpty(sourceRoot) || !Directory.Exists(sourceRoot))
+        {
+            var srcDlg = new OpenFolderDialog
+            {
+                Title = "請選擇舊版／LF2 資源搜尋根目錄（用來抓取圖檔與音效）",
+                InitialDirectory = _loadedFilePath != null ? Path.GetDirectoryName(_loadedFilePath) : null
+            };
+
+            if (srcDlg.ShowDialog() != true || string.IsNullOrWhiteSpace(srcDlg.FolderName))
+                return;
+
+            sourceRoot = srcDlg.FolderName;
+            TxtPackSourceRoot.Text = sourceRoot;
+        }
+
+        var dstDlg = new OpenFolderDialog
+        {
+            Title = "選擇輸出位置（若選取的資料夾內已有 app，將直接合併寫入）",
+            InitialDirectory = _lastExportParentDir ?? Path.GetDirectoryName(sourceRoot) ?? sourceRoot
+        };
+
+        if (dstDlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dstDlg.FolderName))
+            return;
+
+        _lastExportParentDir = dstDlg.FolderName;
+        bool skipVanilla = ChkSkipVanillaSounds.IsChecked == true;
+
+        try
+        {
+            LegacyPackResult packResult = LegacyConverterService.PackSingleToAppStructure(
+                TxtSource.Text,
+                TxtOutput.Text,
+                _loadedFilePath,
+                sourceRoot,
+                _lastExportParentDir,
+                skipVanilla);
+
+            TxtReferences.Text = LegacyConverterService.FormatPackReport(packResult);
+            _showingReferencesTab = true;
+            UpdateRightTabVisuals();
+
+            _lastOutputTargetPath = packResult.PackageFolder;
+            _lastOutputIsFolder = true;
+            BtnOpenOutputFolder.IsEnabled = true;
+
+            int ready = packResult.Assets.Count(a => a.Status == PackAssetStatus.CopiedReady);
+            int rawTodo = packResult.Assets.Count(a => a.Status == PackAssetStatus.CopiedRawTodo);
+            int dup = packResult.Assets.Count(a => a.Status == PackAssetStatus.DuplicateConflict);
+            int skipped = packResult.Assets.Count(a => a.Status == PackAssetStatus.SkippedVanilla);
+            int missing = packResult.Assets.Count(a => a.Status == PackAssetStatus.Missing);
+
+            if (missing > 0 || dup > 0)
+            {
+                ShowExportFeedback("已建夾(有缺)", isWarning: true);
+                SetStatusError($"已打包至 {packResult.PackageFolder}（就緒 {ready}、待轉 {rawTodo}、略過原版 {skipped}），另有缺檔 {missing} 項／同名衝突 {dup} 筆，請查看右側清單！");
+            }
+            else
+            {
+                ShowExportFeedback("已打包!", isWarning: false);
+                SetStatusSuccess($"已打包至 {packResult.PackageFolder}：就緒 {ready}、待轉檔 _raw_todo {rawTodo}、略過原版音效 {skipped}、缺檔 0 項。");
+            }
+        }
+        catch (Exception ex)
+        {
+            SetStatusError($"打包失敗：{ex.Message}");
+        }
+    }
+
     private void TxtSource_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (!_isInitialized || _suppressSourceChanged)
             return;
-
-        if (_loadedFolderPath != null)
-        {
-            _loadedFolderPath = null;
-            _loadedFilePath = null;
-            TxtSourcePath.Text = "（已切換為手動輸入內容）";
-            BtnExport.Content = "另存...";
-        }
 
         RunSingleConversion();
     }
@@ -244,14 +477,7 @@ public partial class LegacyConverterView : UserControl
         TxtOffset.IsEnabled = allowScaleInputs;
         TxtCanvas.IsEnabled = allowScaleInputs;
 
-        if (_loadedFolderPath != null)
-        {
-            RefreshFolderPreview();
-        }
-        else
-        {
-            RunSingleConversion();
-        }
+        RunSingleConversion();
     }
 
     private void LoadSingleFile(string filePath)
@@ -260,9 +486,9 @@ public partial class LegacyConverterView : UserControl
         {
             string content = File.ReadAllText(filePath, Encoding.UTF8);
             _loadedFilePath = filePath;
-            _loadedFolderPath = null;
             TxtSourcePath.Text = filePath;
-            BtnExport.Content = "另存...";
+            ResetExportFeedbackImmediate();
+            AutoFillPackSourceRootIfEmpty();
 
             _suppressSourceChanged = true;
             TxtSource.Text = content;
@@ -276,134 +502,6 @@ public partial class LegacyConverterView : UserControl
         }
     }
 
-    private void LoadFolder(string folderPath)
-    {
-        try
-        {
-            string[] files = Directory.GetFiles(folderPath, "*.txt", SearchOption.TopDirectoryOnly);
-            if (files.Length == 0)
-            {
-                SetStatusError($"資料夾內沒有 .txt 檔案：{folderPath}");
-                return;
-            }
-
-            _loadedFolderPath = folderPath;
-            _loadedFilePath = null;
-            TxtSourcePath.Text = folderPath;
-            BtnExport.Content = "批次轉換輸出...";
-
-            var sb = new StringBuilder();
-            sb.AppendLine($"[資料夾批次模式] 來源：{folderPath}");
-            sb.AppendLine($"共掃描到 {files.Length} 個 .txt 檔案：");
-            foreach (string f in files)
-            {
-                sb.AppendLine($"  - {Path.GetFileName(f)}  ->  {LegacyConverterService.GetSuggestedOutputFileName(Path.GetFileName(f))}");
-            }
-
-            _suppressSourceChanged = true;
-            TxtSource.Text = sb.ToString();
-            _suppressSourceChanged = false;
-
-            RefreshFolderPreview();
-        }
-        catch (Exception ex)
-        {
-            SetStatusError($"掃描資料夾失敗：{ex.Message}");
-        }
-    }
-
-    private void RefreshFolderPreview()
-    {
-        if (_loadedFolderPath == null) return;
-
-        if (!TryBuildOptions(out LegacyConvertOptions? options, out string? error))
-        {
-            SetStatusError(error!);
-            return;
-        }
-
-        string modeLabel = options!.NoOffset ? "保留原尺寸 (0,0)" : "依 90/79 自動擴邊 (可被上方欄位覆寫)";
-        TxtDetectSummary.Text = $"批次模式：將套用「{modeLabel}」，TODO 註解：{(options.IncludeTodoComments ? "開啟" : "關閉")}。";
-        TxtOutput.Text = "已就緒。請點擊右上角「批次轉換輸出...」選擇輸出資料夾，即可一次轉換所有 .txt 並檢視詳細報告。";
-
-        (string batchRefsText, int totalUniqueRefs) = LegacyConverterService.InspectDirectoryDependencies(_loadedFolderPath, options);
-        TxtReferences.Text = batchRefsText;
-        BtnTabRefs.Content = $"引用資源清單 ({totalUniqueRefs})";
-
-        SetStatusSuccess($"已載入資料夾並掃描出 {totalUniqueRefs} 項引用資源，確認參數後即可點擊「批次轉換輸出...」。");
-    }
-
-    private void RunBatchExport(LegacyConvertOptions options)
-    {
-        if (_loadedFolderPath == null) return;
-
-        var dlg = new OpenFolderDialog
-        {
-            Title = "選擇新版檔案輸出資料夾",
-            InitialDirectory = Path.GetDirectoryName(_loadedFolderPath) ?? _loadedFolderPath
-        };
-
-        if (dlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dlg.FolderName))
-            return;
-
-        string targetDir = dlg.FolderName;
-        if (string.Equals(
-                Path.GetFullPath(targetDir).TrimEnd('\\', '/'),
-                Path.GetFullPath(_loadedFolderPath).TrimEnd('\\', '/'),
-                StringComparison.OrdinalIgnoreCase))
-        {
-            SetStatusError("輸出資料夾不可與來源資料夾相同，避免覆蓋原始舊檔。");
-            return;
-        }
-
-        try
-        {
-            BatchConvertSummary summary = LegacyConverterService.ConvertDirectory(_loadedFolderPath, targetDir, options);
-
-            var report = new StringBuilder();
-            report.AppendLine($"批次轉換完成：{summary.SucceededFiles} / {summary.TotalFiles} 成功");
-            report.AppendLine($"輸出資料夾：{targetDir}");
-            report.AppendLine(new string('-', 60));
-
-            var batchDeps = new List<(string FileName, LegacyDependencyReport Report)>();
-
-            foreach (BatchConvertFileReport item in summary.Files)
-            {
-                string fileName = Path.GetFileName(item.InputFile);
-                if (item.Success && item.Result is { } r)
-                {
-                    batchDeps.Add((fileName, r.Dependencies));
-                    string kind = r.IsCharacter ? "角色" : "物件";
-                    string canvas = r.OriginalCanvasW.HasValue && r.AppliedCanvasW.HasValue
-                        ? $"{r.OriginalCanvasW}x{r.OriginalCanvasH}->{r.AppliedCanvasW}x{r.AppliedCanvasH}"
-                        : "未變更";
-                    report.AppendLine($"[OK] {fileName} ({kind}) | 畫布: {canvas} | offset: ({r.OffsetX},{r.OffsetY}) | center: ({r.DefaultCenterX},{r.DefaultCenterY}) | TODO: {r.TodoItems.Count}");
-                }
-                else
-                {
-                    report.AppendLine($"[ERR] {fileName} | 失敗：{item.ErrorMessage}");
-                }
-            }
-
-            TxtOutput.Text = report.ToString();
-
-            (string batchRefsText, int totalUniqueRefs) = LegacyConverterService.FormatBatchDependencyReport(batchDeps);
-            TxtReferences.Text = batchRefsText;
-            BtnTabRefs.Content = $"引用資源清單 ({totalUniqueRefs})";
-
-            TxtDetectSummary.Text = $"批次結果：{summary.SucceededFiles}/{summary.TotalFiles} 成功寫入 {targetDir}";
-
-            if (summary.SucceededFiles == summary.TotalFiles)
-                SetStatusSuccess($"批次轉換完成，共輸出 {summary.SucceededFiles} 個檔案（彙整 {totalUniqueRefs} 項引用資源）。");
-            else
-                SetStatusError($"部分檔案轉換失敗（成功 {summary.SucceededFiles}/{summary.TotalFiles}），請查看右側報告。");
-        }
-        catch (Exception ex)
-        {
-            SetStatusError($"批次轉換失敗：{ex.Message}");
-        }
-    }
-
     private void RunSingleConversion()
     {
         string source = TxtSource.Text;
@@ -411,7 +509,7 @@ public partial class LegacyConverterView : UserControl
         {
             TxtOutput.Clear();
             TxtReferences.Clear();
-            BtnTabRefs.Content = "引用資源清單 (0)";
+            BtnTabRefs.Content = "資源清單 (0)";
             TxtDetectSummary.Text = "偵測資訊：等待輸入來源...";
             SetStatusSuccess("就緒：可拖入 .txt 檔或貼上舊版內容。");
             return;
@@ -430,7 +528,7 @@ public partial class LegacyConverterView : UserControl
 
             string sourceLabel = _loadedFilePath != null ? Path.GetFileName(_loadedFilePath) : "手動輸入內容";
             TxtReferences.Text = LegacyConverterService.FormatDependencyReport(result.Dependencies, sourceLabel);
-            BtnTabRefs.Content = $"引用資源清單 ({result.Dependencies.TotalCount})";
+            BtnTabRefs.Content = $"資源清單 ({result.Dependencies.TotalCount})";
 
             if (!result.HasBmpSection && result.FrameCount == 0)
             {
@@ -444,7 +542,6 @@ public partial class LegacyConverterView : UserControl
                 ? $"{result.OriginalCanvasW}×{result.OriginalCanvasH} → {result.AppliedCanvasW}×{result.AppliedCanvasH}"
                 : "未偵測到 file()";
 
-            // <--- 就是加在這裡，替換掉原本的 TxtDetectSummary.Text = ...
             string multiSizeWarn = result.DistinctCanvasSizes.Count > 1
                 ? $" ｜ ⚠ 多尺寸圖集 ({string.Join(" / ", result.DistinctCanvasSizes)})"
                 : string.Empty;
@@ -454,7 +551,7 @@ public partial class LegacyConverterView : UserControl
 
             if (result.TodoItems.Count > 0)
             {
-                SetStatusSuccess($"轉換完成（共 {result.FrameCount} 格，抓出 {result.Dependencies.TotalCount} 項引用資源）。右側仍有 {result.TodoItems.Count} 項 <<< TODO 待手動確認。");
+                SetStatusSuccess($"轉換完成（共 {result.FrameCount} 格，抓出 {result.Dependencies.TotalCount} 項引用資源）。右側可直接改好檔名與路徑後按「另存」。");
             }
             else
             {

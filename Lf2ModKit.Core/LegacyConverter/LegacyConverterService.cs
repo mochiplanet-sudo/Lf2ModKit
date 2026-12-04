@@ -59,18 +59,32 @@ public sealed record LegacyConvertResult(
     IReadOnlyList<string> DistinctCanvasSizes
 );
 
-public sealed record BatchConvertFileReport(
-    string InputFile,
-    string OutputFile,
-    bool Success,
-    LegacyConvertResult? Result,
-    string? ErrorMessage
+public enum PackAssetStatus
+{
+    CopiedReady,
+    CopiedRawTodo,
+    DuplicateConflict,
+    SkippedVanilla,
+    Missing
+}
+
+public sealed record PackAssetEntry(
+    string AssetType,
+    string OriginalPath,
+    string TargetPath,
+    string? SourceFilePath,
+    string? DestinationFilePath,
+    PackAssetStatus Status,
+    string? Note = null
 );
 
-public sealed record BatchConvertSummary(
-    int TotalFiles,
-    int SucceededFiles,
-    IReadOnlyList<BatchConvertFileReport> Files
+public sealed record LegacyPackResult(
+    string PackageFolder,
+    string AppDir,
+    string RawTodoDir,
+    IReadOnlyList<string> SavedTxtFiles,
+    IReadOnlyList<PackAssetEntry> Assets,
+    IReadOnlyList<int> ReferencedOids
 );
 
 public static class LegacyConverterService
@@ -85,6 +99,11 @@ public static class LegacyConverterService
 
     private static readonly Regex FrameStartRegex = new(
         @"^<frame>\s+(\d+)(?:\s+(.*))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase
+    );
+
+    private static readonly Regex RemasterFrameStartRegex = new(
+        @"^<f\s+(\d+)(?:\s+(.*))?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase
     );
 
@@ -200,7 +219,7 @@ public static class LegacyConverterService
                     bmpLines.Add(lines[i]);
                     i++;
                 }
-                i++; // skip <bmp_end>
+                i++;
                 AppendBmpSection(sb, bmpLines, config, todoItems, deps);
                 continue;
             }
@@ -220,7 +239,7 @@ public static class LegacyConverterService
                     frameLines.Add(lines[i]);
                     i++;
                 }
-                i++; // skip <frame_end>
+                i++;
 
                 string displayName = (prevActionName != null && rawName == prevActionName) ? "-" : rawName;
                 prevActionName = rawName;
@@ -259,85 +278,768 @@ public static class LegacyConverterService
         );
     }
 
-    public static LegacyConvertResult ConvertFile(string inputFile, string outputFile, LegacyConvertOptions? options = null)
+    // === 打包功能：依確認後新版文本改名並分類輸出至 <角色名>/app 與 <角色名>/_raw_todo ===
+
+    public static LegacyPackResult PackSingleToAppStructure(
+        string oldSourceText,
+        string confirmedNewText,
+        string? loadedTxtFilePath,
+        string sourceAssetRoot,
+        string targetSelectedDir,
+        bool skipVanillaSounds = false)
     {
-        string sourceText = File.ReadAllText(inputFile, Encoding.UTF8);
-        var effectiveOptions = (options ?? new LegacyConvertOptions()) with
+        LegacyConvertResult oldAnalyzed = ConvertText(oldSourceText, new LegacyConvertOptions
         {
-            InferredName = options?.InferredName ?? InferObjectNameFromFilePath(inputFile)
-        };
+            InferredName = loadedTxtFilePath != null ? InferObjectNameFromFilePath(loadedTxtFilePath) : null
+        });
 
-        LegacyConvertResult result = ConvertText(sourceText, effectiveOptions);
+        ParsedRemasteredRefs newRefs = ParseRemasteredRefs(confirmedNewText);
+        string folderName = SanitizeFolderName(
+            !string.IsNullOrWhiteSpace(newRefs.Name)
+                ? newRefs.Name!
+                : (loadedTxtFilePath != null ? InferObjectNameFromFilePath(loadedTxtFilePath) : "Character"));
 
-        string? outDir = Path.GetDirectoryName(outputFile);
-        if (!string.IsNullOrEmpty(outDir))
-        {
-            Directory.CreateDirectory(outDir);
-        }
+        string txtFileName = loadedTxtFilePath != null
+            ? GetRemasteredAppTxtFileName(Path.GetFileName(loadedTxtFilePath))
+            : $"{folderName.ToLowerInvariant()}-r.txt";
 
-        File.WriteAllText(outputFile, result.Content, Utf8NoBom);
-        return result;
+        var pairList = BuildAssetPairs(oldSourceText, oldAnalyzed, newRefs);
+
+        return ExecutePack(
+            packageFolderName: folderName,
+            sourceAssetRoot: sourceAssetRoot,
+            targetSelectedDir: targetSelectedDir,
+            txtOutputs: [(txtFileName, confirmedNewText)],
+            assetPairs: pairList,
+            oids: newRefs.Oids,
+            skipVanillaSounds: skipVanillaSounds);
     }
 
-    public static BatchConvertSummary ConvertDirectory(string inputDir, string outputDir, LegacyConvertOptions? options = null)
+    private sealed record AssetPairItem(string AssetType, string OriginalPath, string TargetPath);
+
+    private sealed class ParsedRemasteredRefs
     {
-        if (!Directory.Exists(inputDir))
-        {
-            throw new DirectoryNotFoundException($"找不到來源資料夾：{inputDir}");
-        }
-
-        Directory.CreateDirectory(outputDir);
-        string[] files = Directory.GetFiles(inputDir, "*.txt", SearchOption.TopDirectoryOnly);
-        var reports = new List<BatchConvertFileReport>(files.Length);
-        int succeeded = 0;
-
-        foreach (string file in files)
-        {
-            string outFile = Path.Combine(outputDir, GetSuggestedOutputFileName(Path.GetFileName(file)));
-            try
-            {
-                LegacyConvertResult res = ConvertFile(file, outFile, options);
-                reports.Add(new BatchConvertFileReport(file, outFile, true, res, null));
-                succeeded++;
-            }
-            catch (Exception ex)
-            {
-                reports.Add(new BatchConvertFileReport(file, outFile, false, null, ex.Message));
-            }
-        }
-
-        return new BatchConvertSummary(files.Length, succeeded, reports);
+        public string? Name { get; set; }
+        public string? HeadTarget { get; set; }
+        public string? SmallTarget { get; set; }
+        public List<string> FileTargets { get; } = new();
+        public List<string> ExtraLimbImages { get; } = new();
+        public Dictionary<string, string> BmpSoundByKey { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<(int FrameId, string Path)> FrameSounds { get; } = new();
+        public List<int> Oids { get; } = new();
     }
 
-    public static (string ReportText, int TotalUniqueRefs) InspectDirectoryDependencies(string inputDir, LegacyConvertOptions? options = null)
+    private static ParsedRemasteredRefs ParseRemasteredRefs(string newText)
     {
-        if (!Directory.Exists(inputDir))
-        {
-            throw new DirectoryNotFoundException($"找不到來源資料夾：{inputDir}");
-        }
+        var refs = new ParsedRemasteredRefs();
+        var oidSet = new SortedSet<int>();
+        string[] lines = newText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
 
-        string[] files = Directory.GetFiles(inputDir, "*.txt", SearchOption.TopDirectoryOnly);
-        var perFile = new List<(string FileName, LegacyDependencyReport Report)>(files.Length);
+        bool inBmp = false;
+        int? curFrameId = null;
 
-        foreach (string file in files)
+        foreach (string raw in lines)
         {
-            try
+            string t = raw.Trim();
+            if (string.IsNullOrEmpty(t) || t.StartsWith("//", StringComparison.Ordinal)) continue;
+
+            if (t.Equals("<bmp", StringComparison.OrdinalIgnoreCase)) { inBmp = true; continue; }
+            if (t.Equals("bmp>", StringComparison.OrdinalIgnoreCase)) { inBmp = false; continue; }
+
+            if (inBmp)
             {
-                string content = File.ReadAllText(file, Encoding.UTF8);
-                var effectiveOptions = (options ?? new LegacyConvertOptions()) with
+                string[] parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                string key = parts[0];
+
+                if (key.Equals("name", StringComparison.OrdinalIgnoreCase))
                 {
-                    InferredName = InferObjectNameFromFilePath(file)
-                };
-                LegacyConvertResult res = ConvertText(content, effectiveOptions);
-                perFile.Add((Path.GetFileName(file), res.Dependencies));
+                    refs.Name = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[1];
+                }
+                else if (key.Equals("head", StringComparison.OrdinalIgnoreCase))
+                {
+                    refs.HeadTarget = parts[1];
+                }
+                else if (key.Equals("small", StringComparison.OrdinalIgnoreCase))
+                {
+                    refs.SmallTarget = parts[1];
+                }
+                else if (key.StartsWith("file(", StringComparison.OrdinalIgnoreCase))
+                {
+                    refs.FileTargets.Add(parts[1]);
+                }
+                else if (key.StartsWith("limb_", StringComparison.OrdinalIgnoreCase) &&
+                         !key.Equals("limb_head_blood_60", StringComparison.OrdinalIgnoreCase) &&
+                         !key.Equals("limb_hand_weapon", StringComparison.OrdinalIgnoreCase))
+                {
+                    refs.ExtraLimbImages.Add(parts[1]);
+                }
+                else if (key.EndsWith("sound", StringComparison.OrdinalIgnoreCase))
+                {
+                    refs.BmpSoundByKey[key] = parts[1];
+                }
+                continue;
             }
-            catch
+
+            Match fm = RemasterFrameStartRegex.Match(t);
+            if (fm.Success)
             {
-                // 略過無法解析的非目標文字檔
+                curFrameId = int.Parse(fm.Groups[1].Value, CultureInfo.InvariantCulture);
+                continue;
+            }
+            if (t.Equals("f>", StringComparison.OrdinalIgnoreCase))
+            {
+                curFrameId = null;
+                continue;
+            }
+
+            if (curFrameId.HasValue)
+            {
+                if (t.StartsWith("sound ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string[] p = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length == 2) refs.FrameSounds.Add((curFrameId.Value, p[1]));
+                }
+                else if (t.StartsWith("<o ", StringComparison.OrdinalIgnoreCase))
+                {
+                    Match om = Regex.Match(t, @"\boid\s+(\d+)", RegexOptions.IgnoreCase);
+                    if (om.Success && int.TryParse(om.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int oid))
+                    {
+                        oidSet.Add(oid);
+                    }
+                }
             }
         }
 
-        return FormatBatchDependencyReport(perFile);
+        refs.Oids.AddRange(oidSet);
+        return refs;
+    }
+
+    private static List<AssetPairItem> BuildAssetPairs(
+        string oldText,
+        LegacyConvertResult oldAnalyzed,
+        ParsedRemasteredRefs newRefs)
+    {
+        var pairs = new List<AssetPairItem>();
+        int fileIdx = 0;
+
+        foreach (ReferencedAsset img in oldAnalyzed.Dependencies.Images)
+        {
+            string target;
+            if (img.Category.Equals("head", StringComparison.OrdinalIgnoreCase))
+            {
+                target = newRefs.HeadTarget ?? img.ConvertedPath;
+            }
+            else if (img.Category.Equals("small", StringComparison.OrdinalIgnoreCase))
+            {
+                target = newRefs.SmallTarget ?? img.ConvertedPath;
+            }
+            else
+            {
+                // 依出現順序一對一配對，避免多行都寫 file(0-69) 時互蓋
+                target = fileIdx < newRefs.FileTargets.Count
+                    ? newRefs.FileTargets[fileIdx]
+                    : img.ConvertedPath;
+                fileIdx++;
+            }
+
+            pairs.Add(new AssetPairItem("Image", img.OriginalPath, target));
+        }
+
+        foreach (string limbPath in newRefs.ExtraLimbImages)
+        {
+            pairs.Add(new AssetPairItem("Image", limbPath, limbPath));
+        }
+
+        var oldFrameSounds = ExtractOldFrameSounds(oldText);
+        foreach (ReferencedAsset snd in oldAnalyzed.Dependencies.Sounds)
+        {
+            if (!snd.Category.Equals("frame sound", StringComparison.OrdinalIgnoreCase))
+            {
+                string target = newRefs.BmpSoundByKey.TryGetValue(snd.Category, out string? customSnd)
+                    ? customSnd
+                    : snd.ConvertedPath;
+                pairs.Add(new AssetPairItem("Sound", snd.OriginalPath, target));
+            }
+        }
+
+        var newFrameMap = new Dictionary<int, string>();
+        foreach (var (fid, npath) in newRefs.FrameSounds)
+        {
+            newFrameMap[fid] = npath;
+        }
+
+        foreach (var (fid, oldPath) in oldFrameSounds)
+        {
+            string target = newFrameMap.TryGetValue(fid, out string? editedPath)
+                ? editedPath
+                : ConvertSoundPath(oldPath);
+            pairs.Add(new AssetPairItem("Sound", oldPath, target));
+        }
+
+        var oldFrameIds = oldFrameSounds.Select(x => x.FrameId).ToHashSet();
+        foreach (var (fid, npath) in newRefs.FrameSounds)
+        {
+            if (!oldFrameIds.Contains(fid))
+            {
+                pairs.Add(new AssetPairItem("Sound", npath, npath));
+            }
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unique = new List<AssetPairItem>();
+        foreach (AssetPairItem p in pairs)
+        {
+            string key = $"{p.AssetType}|{p.OriginalPath}|{p.TargetPath}";
+            if (seen.Add(key)) unique.Add(p);
+        }
+        return unique;
+    }
+
+    private static List<(int FrameId, string Path)> ExtractOldFrameSounds(string oldText)
+    {
+        var list = new List<(int FrameId, string Path)>();
+        string[] lines = oldText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        int? curFrameId = null;
+
+        foreach (string raw in lines)
+        {
+            string t = raw.Trim();
+            Match fm = FrameStartRegex.Match(t);
+            if (fm.Success)
+            {
+                curFrameId = int.Parse(fm.Groups[1].Value, CultureInfo.InvariantCulture);
+                continue;
+            }
+            if (t.Equals("<frame_end>", StringComparison.OrdinalIgnoreCase))
+            {
+                curFrameId = null;
+                continue;
+            }
+
+            if (curFrameId.HasValue &&
+                (t.StartsWith("sound:", StringComparison.OrdinalIgnoreCase) ||
+                 t.StartsWith("sound ", StringComparison.OrdinalIgnoreCase)))
+            {
+                string[] p = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length == 2) list.Add((curFrameId.Value, p[1]));
+            }
+        }
+        return list;
+    }
+
+    private static string ResolvePackageDirectory(string targetSelectedDir, string packageFolderName)
+    {
+        string trimmed = targetSelectedDir.TrimEnd('\\', '/');
+        if (Path.GetFileName(trimmed).Equals("app", StringComparison.OrdinalIgnoreCase) &&
+            Directory.Exists(Path.Combine(trimmed, "_res_data")))
+        {
+            return Directory.GetParent(trimmed)?.FullName ?? trimmed;
+        }
+
+        if (Directory.Exists(Path.Combine(trimmed, "app")))
+        {
+            return trimmed;
+        }
+
+        return Path.Combine(trimmed, packageFolderName);
+    }
+
+    private static LegacyPackResult ExecutePack(
+        string packageFolderName,
+        string sourceAssetRoot,
+        string targetSelectedDir,
+        List<(string FileName, string Content)> txtOutputs,
+        List<AssetPairItem> assetPairs,
+        IReadOnlyList<int> oids,
+        bool skipVanillaSounds)
+    {
+        if (!Directory.Exists(sourceAssetRoot))
+            throw new DirectoryNotFoundException($"找不到來源資源根目錄：{sourceAssetRoot}");
+
+        string packageDir = ResolvePackageDirectory(targetSelectedDir, packageFolderName);
+        string appDir = Path.Combine(packageDir, "app");
+        string resDataDir = Path.Combine(appDir, "_res_data");
+        string resPngsDir = Path.Combine(appDir, "_res_pngs");
+        string resPngsSysDir = Path.Combine(resPngsDir, "sys");
+        string appMp3Dir = Path.Combine(appDir, "mp3");
+        string rawTodoDir = Path.Combine(packageDir, "_raw_todo");
+
+        Directory.CreateDirectory(resDataDir);
+        Directory.CreateDirectory(resPngsSysDir);
+        Directory.CreateDirectory(appMp3Dir);
+        Directory.CreateDirectory(rawTodoDir);
+
+        var savedTxts = new List<string>();
+        foreach (var (fileName, content) in txtOutputs)
+        {
+            string outTxt = Path.Combine(resDataDir, fileName);
+            File.WriteAllText(outTxt, content, Utf8NoBom);
+            savedTxts.Add(outTxt);
+        }
+
+        Dictionary<string, List<string>>? fileIndex = null;
+        Dictionary<string, List<string>> GetFileIndex()
+        {
+            if (fileIndex != null) return fileIndex;
+            fileIndex = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string f in Directory.EnumerateFiles(sourceAssetRoot, "*.*", SearchOption.AllDirectories))
+            {
+                string name = Path.GetFileName(f);
+                if (!fileIndex.TryGetValue(name, out var list))
+                {
+                    list = new List<string>();
+                    fileIndex[name] = list;
+                }
+                list.Add(f);
+            }
+            return fileIndex;
+        }
+
+        var entries = new List<PackAssetEntry>();
+        var usedDestinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (AssetPairItem item in assetPairs)
+        {
+            if (item.AssetType == "Image")
+            {
+                PackImageItem(sourceAssetRoot, item, resPngsDir, rawTodoDir, GetFileIndex, usedDestinations, entries);
+            }
+            else
+            {
+                if (skipVanillaSounds && IsVanillaLf2SoundPath(item.OriginalPath))
+                {
+                    entries.Add(new PackAssetEntry(
+                        "音效",
+                        item.OriginalPath,
+                        item.TargetPath,
+                        null,
+                        null,
+                        PackAssetStatus.SkippedVanilla,
+                        "原版共用音效 (001~099)"));
+                    continue;
+                }
+
+                PackSoundItem(sourceAssetRoot, item, appDir, rawTodoDir, GetFileIndex, usedDestinations, entries);
+            }
+        }
+
+        return new LegacyPackResult(packageDir, appDir, rawTodoDir, savedTxts, entries, oids);
+    }
+
+    private static void PackImageItem(
+        string sourceRoot,
+        AssetPairItem item,
+        string resPngsDir,
+        string rawTodoDir,
+        Func<Dictionary<string, List<string>>> getIndex,
+        HashSet<string> usedDestinations,
+        List<PackAssetEntry> entries)
+    {
+        string targetRel = item.TargetPath.Trim().Replace('\\', '/').TrimStart('/');
+
+        string? directReadyPng = FindDirectImageFile(sourceRoot, targetRel, [".png"]);
+        if (directReadyPng != null)
+        {
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(resPngsDir, (targetRel + ".png").Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(directReadyPng, dst);
+            entries.Add(new PackAssetEntry("圖檔", item.OriginalPath, targetRel, directReadyPng, dst, PackAssetStatus.CopiedReady));
+            return;
+        }
+
+        string? directOldImg = FindDirectImageFile(sourceRoot, item.OriginalPath, [".png", ".bmp", ".webp", ".jpg"]);
+        if (directOldImg != null)
+        {
+            string ext = Path.GetExtension(directOldImg);
+            bool isReadyPng = ext.Equals(".png", StringComparison.OrdinalIgnoreCase);
+            string baseDir = isReadyPng ? resPngsDir : rawTodoDir;
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(baseDir, (targetRel + ext).Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(directOldImg, dst);
+            entries.Add(new PackAssetEntry(
+                "圖檔",
+                item.OriginalPath,
+                targetRel,
+                directOldImg,
+                dst,
+                isReadyPng ? PackAssetStatus.CopiedReady : PackAssetStatus.CopiedRawTodo));
+            return;
+        }
+
+        List<string> fallbackMatches = FindAllByFilenameInIndex(
+            getIndex(),
+            [targetRel, item.OriginalPath],
+            [".png", ".bmp", ".webp", ".jpg"]);
+
+        if (fallbackMatches.Count == 0)
+        {
+            entries.Add(new PackAssetEntry("圖檔", item.OriginalPath, targetRel, null, null, PackAssetStatus.Missing));
+        }
+        else if (fallbackMatches.Count == 1)
+        {
+            string src = fallbackMatches[0];
+            string ext = Path.GetExtension(src);
+            bool isReadyPng = ext.Equals(".png", StringComparison.OrdinalIgnoreCase);
+            string baseDir = isReadyPng ? resPngsDir : rawTodoDir;
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(baseDir, (targetRel + ext).Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(src, dst);
+            entries.Add(new PackAssetEntry(
+                "圖檔",
+                item.OriginalPath,
+                targetRel,
+                src,
+                dst,
+                isReadyPng ? PackAssetStatus.CopiedReady : PackAssetStatus.CopiedRawTodo));
+        }
+        else
+        {
+            CopyAllDuplicatesToRawTodo("圖檔", item.OriginalPath, targetRel, fallbackMatches, rawTodoDir, usedDestinations, entries);
+        }
+    }
+
+    private static void PackSoundItem(
+        string sourceRoot,
+        AssetPairItem item,
+        string appDir,
+        string rawTodoDir,
+        Func<Dictionary<string, List<string>>> getIndex,
+        HashSet<string> usedDestinations,
+        List<PackAssetEntry> entries)
+    {
+        string targetRel = item.TargetPath.Trim().Replace('\\', '/').TrimStart('/');
+
+        string? directReadyMp3 = FindDirectSoundFile(sourceRoot, targetRel, [".mp3"]);
+        if (directReadyMp3 != null)
+        {
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(appDir, (targetRel + ".mp3").Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(directReadyMp3, dst);
+            entries.Add(new PackAssetEntry("音效", item.OriginalPath, targetRel, directReadyMp3, dst, PackAssetStatus.CopiedReady));
+            return;
+        }
+
+        string? directOldWav = FindDirectSoundFile(sourceRoot, item.OriginalPath, [".wav", ".mp3"]);
+        if (directOldWav != null)
+        {
+            string ext = Path.GetExtension(directOldWav);
+            bool isReadyMp3 = ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase);
+            string baseDir = isReadyMp3 ? appDir : rawTodoDir;
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(baseDir, (targetRel + ext).Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(directOldWav, dst);
+            entries.Add(new PackAssetEntry(
+                "音效",
+                item.OriginalPath,
+                targetRel,
+                directOldWav,
+                dst,
+                isReadyMp3 ? PackAssetStatus.CopiedReady : PackAssetStatus.CopiedRawTodo));
+            return;
+        }
+
+        List<string> fallbackMatches = FindAllByFilenameInIndex(
+            getIndex(),
+            [targetRel, item.OriginalPath],
+            [".mp3", ".wav"]);
+
+        if (fallbackMatches.Count == 0)
+        {
+            entries.Add(new PackAssetEntry("音效", item.OriginalPath, targetRel, null, null, PackAssetStatus.Missing));
+        }
+        else if (fallbackMatches.Count == 1)
+        {
+            string src = fallbackMatches[0];
+            string ext = Path.GetExtension(src);
+            bool isReadyMp3 = ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase);
+            string baseDir = isReadyMp3 ? appDir : rawTodoDir;
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(baseDir, (targetRel + ext).Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(src, dst);
+            entries.Add(new PackAssetEntry(
+                "音效",
+                item.OriginalPath,
+                targetRel,
+                src,
+                dst,
+                isReadyMp3 ? PackAssetStatus.CopiedReady : PackAssetStatus.CopiedRawTodo));
+        }
+        else
+        {
+            CopyAllDuplicatesToRawTodo("音效", item.OriginalPath, targetRel, fallbackMatches, rawTodoDir, usedDestinations, entries);
+        }
+    }
+
+    private static string EnsureUniqueDestinationPath(string preferredPath, HashSet<string> usedDestinations)
+    {
+        string full = Path.GetFullPath(preferredPath);
+        if (usedDestinations.Add(full)) return full;
+
+        string dir = Path.GetDirectoryName(full) ?? string.Empty;
+        string stem = Path.GetFileNameWithoutExtension(full);
+        string ext = Path.GetExtension(full);
+
+        int suffix = 2;
+        while (true)
+        {
+            string candidate = Path.Combine(dir, $"{stem}__{suffix}{ext}");
+            if (usedDestinations.Add(candidate)) return candidate;
+            suffix++;
+        }
+    }
+
+    private static void CopyAllDuplicatesToRawTodo(
+        string assetType,
+        string originalPath,
+        string targetRel,
+        List<string> matches,
+        string rawTodoDir,
+        HashSet<string> usedDestinations,
+        List<PackAssetEntry> entries)
+    {
+        for (int i = 0; i < matches.Count; i++)
+        {
+            string src = matches[i];
+            string ext = Path.GetExtension(src);
+            string parentDir = Path.GetFileName(Path.GetDirectoryName(src)?.TrimEnd('\\', '/') ?? string.Empty);
+            string safeParent = string.IsNullOrWhiteSpace(parentDir) ? "root" : SanitizeFolderName(parentDir);
+
+            string dupTargetRel = $"{targetRel}__dup{i + 1}_{safeParent}";
+            string dst = EnsureUniqueDestinationPath(
+                Path.Combine(rawTodoDir, (dupTargetRel + ext).Replace('/', Path.DirectorySeparatorChar)),
+                usedDestinations);
+            CopyFileSafe(src, dst);
+
+            entries.Add(new PackAssetEntry(
+                assetType,
+                originalPath,
+                targetRel,
+                src,
+                dst,
+                PackAssetStatus.DuplicateConflict,
+                $"搜到 {matches.Count} 個同名檔 (#{i + 1})"));
+        }
+    }
+
+    private static List<string> FindAllByFilenameInIndex(
+        Dictionary<string, List<string>> index,
+        IEnumerable<string> relPaths,
+        string[] extensions)
+    {
+        var results = new List<string>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string rawRel in relPaths)
+        {
+            string rel = rawRel.Trim().Replace('\\', '/');
+            string stem = Path.GetFileNameWithoutExtension(rel.Replace('/', Path.DirectorySeparatorChar));
+            if (string.IsNullOrWhiteSpace(stem)) continue;
+
+            foreach (string ext in extensions)
+            {
+                if (index.TryGetValue(stem + ext, out var matches))
+                {
+                    foreach (string m in matches)
+                    {
+                        if (seenPaths.Add(Path.GetFullPath(m)))
+                        {
+                            results.Add(m);
+                        }
+                    }
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private static string? FindDirectImageFile(string root, string rawRelPath, string[] extensions)
+    {
+        string rel = rawRelPath.Trim().Replace('\\', '/').TrimStart('/');
+        var relCandidates = new List<string> { rel };
+        if (rel.StartsWith("sprite/", StringComparison.OrdinalIgnoreCase))
+            relCandidates.Add(rel[7..]);
+        else
+            relCandidates.Add("sprite/" + rel);
+
+        if (!rel.StartsWith("_res_pngs/", StringComparison.OrdinalIgnoreCase))
+            relCandidates.Add("_res_pngs/" + rel);
+
+        foreach (string c in relCandidates)
+        {
+            string full = Path.Combine(root, c.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(full) && extensions.Contains(Path.GetExtension(full), StringComparer.OrdinalIgnoreCase))
+                return full;
+
+            string dir = Path.GetDirectoryName(full) ?? root;
+            string stem = Path.GetFileNameWithoutExtension(full);
+            if (Directory.Exists(dir))
+            {
+                foreach (string ext in extensions)
+                {
+                    string tryPath = Path.Combine(dir, stem + ext);
+                    if (File.Exists(tryPath)) return tryPath;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindDirectSoundFile(string root, string rawRelPath, string[] extensions)
+    {
+        string rel = rawRelPath.Trim().Replace('\\', '/').TrimStart('/');
+        var relCandidates = new List<string> { rel };
+        if (!rel.StartsWith("data/", StringComparison.OrdinalIgnoreCase))
+            relCandidates.Add("data/" + rel);
+        if (!rel.StartsWith("mp3/", StringComparison.OrdinalIgnoreCase))
+            relCandidates.Add("mp3/" + rel);
+
+        foreach (string c in relCandidates)
+        {
+            string full = Path.Combine(root, c.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(full) && extensions.Contains(Path.GetExtension(full), StringComparer.OrdinalIgnoreCase))
+                return full;
+
+            string dir = Path.GetDirectoryName(full) ?? root;
+            string stem = Path.GetFileNameWithoutExtension(full);
+            if (Directory.Exists(dir))
+            {
+                foreach (string ext in extensions)
+                {
+                    string tryPath = Path.Combine(dir, stem + ext);
+                    if (File.Exists(tryPath)) return tryPath;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static void CopyFileSafe(string src, string dst)
+    {
+        string? dir = Path.GetDirectoryName(dst);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
+            return;
+        File.Copy(src, dst, overwrite: true);
+    }
+
+    public static string FormatPackReport(LegacyPackResult pack)
+    {
+        var sb = new StringBuilder();
+        int readyCount = pack.Assets.Count(a => a.Status == PackAssetStatus.CopiedReady);
+        int todoCount = pack.Assets.Count(a => a.Status == PackAssetStatus.CopiedRawTodo);
+        int dupCount = pack.Assets.Count(a => a.Status == PackAssetStatus.DuplicateConflict);
+        int skippedCount = pack.Assets.Count(a => a.Status == PackAssetStatus.SkippedVanilla);
+        int missingCount = pack.Assets.Count(a => a.Status == PackAssetStatus.Missing);
+
+        sb.Append($"=== 打包完成摘要 ===\n");
+        sb.Append($"輸出角色包目錄：{pack.PackageFolder}\n");
+        sb.Append($"已寫入 .txt ({pack.SavedTxtFiles.Count} 個)：\n");
+        foreach (string txt in pack.SavedTxtFiles)
+        {
+            sb.Append($"  - {txt}\n");
+        }
+        sb.Append($"資源統計：已就緒 {readyCount} ｜ 待轉檔 _raw_todo {todoCount} ｜ 同名衝突 {dupCount} ｜ 略過原版音效 {skippedCount} ｜ 缺檔 {missingCount}\n\n");
+
+        if (missingCount > 0)
+        {
+            sb.Append($"=== [缺檔清單] 以下 {missingCount} 項在來源目錄找不到 ===\n");
+            foreach (PackAssetEntry m in pack.Assets.Where(a => a.Status == PackAssetStatus.Missing))
+            {
+                sb.Append($"[缺{m.AssetType}!] 目標: {m.TargetPath}  (舊路徑: {m.OriginalPath})\n");
+            }
+            sb.Append('\n');
+        }
+
+        if (dupCount > 0)
+        {
+            sb.Append($"=== [同名多檔衝突 -> 已全抓進 _raw_todo，請手動挑出正確檔案改名放進 app] ===\n");
+            foreach (PackAssetEntry d in pack.Assets.Where(a => a.Status == PackAssetStatus.DuplicateConflict))
+            {
+                string relOut = Path.GetRelativePath(pack.PackageFolder, d.DestinationFilePath!);
+                sb.Append($"[衝突 {d.AssetType}] {d.SourceFilePath}  ->  {relOut}\n");
+            }
+            sb.Append('\n');
+        }
+
+        if (todoCount > 0)
+        {
+            sb.Append($"=== [已抓出待轉檔 -> _raw_todo] 已依改後名字重新命名 ({todoCount} 項) ===\n");
+            foreach (PackAssetEntry t in pack.Assets.Where(a => a.Status == PackAssetStatus.CopiedRawTodo))
+            {
+                string relOut = Path.GetRelativePath(pack.PackageFolder, t.DestinationFilePath!);
+                sb.Append($"[{t.AssetType}] {t.OriginalPath}  ->  {relOut}\n");
+            }
+            sb.Append('\n');
+        }
+
+        if (readyCount > 0)
+        {
+            sb.Append($"=== [已就緒 -> app] ({readyCount} 項) ===\n");
+            foreach (PackAssetEntry r in pack.Assets.Where(a => a.Status == PackAssetStatus.CopiedReady))
+            {
+                string relOut = Path.GetRelativePath(pack.PackageFolder, r.DestinationFilePath!);
+                sb.Append($"[OK {r.AssetType}] {r.TargetPath}  ->  {relOut}\n");
+            }
+            sb.Append('\n');
+        }
+
+        if (skippedCount > 0)
+        {
+            sb.Append($"=== [已略過原版共用音效] ({skippedCount} 項) ===\n");
+            foreach (PackAssetEntry s in pack.Assets.Where(a => a.Status == PackAssetStatus.SkippedVanilla))
+            {
+                sb.Append($"[略過] {s.OriginalPath} -> {s.TargetPath}\n");
+            }
+            sb.Append('\n');
+        }
+
+        if (pack.ReferencedOids.Count > 0)
+        {
+            sb.Append($"=== 關聯物件 ID (記得一併轉換對應氣功／特效檔放入 _res_data) ===\n");
+            sb.Append($"oid: {string.Join(", ", pack.ReferencedOids)}\n");
+        }
+
+        return sb.ToString();
+    }
+
+    public static bool IsVanillaLf2SoundPath(string raw)
+    {
+        string norm = raw.Trim().Replace('\\', '/');
+        if (!norm.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+            !norm.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string stem = norm[5..^4];
+        return int.TryParse(stem, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num)
+            && num >= 1 && num <= 99;
+    }
+
+    public static string GetRemasteredAppTxtFileName(string inputFileName)
+    {
+        string stem = Path.GetFileNameWithoutExtension(inputFileName);
+        if (stem.EndsWith(".dat", StringComparison.OrdinalIgnoreCase)) stem = stem[..^4];
+        if (stem.StartsWith("old_", StringComparison.OrdinalIgnoreCase)) stem = stem[4..];
+        if (stem.EndsWith("-r", StringComparison.OrdinalIgnoreCase)) stem = stem[..^2];
+        return $"{stem}-r.txt";
+    }
+
+    private static string SanitizeFolderName(string name)
+    {
+        char[] invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(name.Trim().Where(c => !invalid.Contains(c)).ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? "Character" : cleaned;
     }
 
     public static string FormatDependencyReport(LegacyDependencyReport report, string? sourceLabel = null)
@@ -370,9 +1072,10 @@ public static class LegacyConverterService
         {
             foreach (ReferencedAsset snd in report.Sounds)
             {
+                string vanillaTag = IsVanillaLf2SoundPath(snd.OriginalPath) ? " [原版共用]" : string.Empty;
                 string customFlag = snd.IsCustomPath ? " [自訂路徑!]" : string.Empty;
                 string detail = string.IsNullOrEmpty(snd.Detail) ? string.Empty : $"  ({snd.Detail})";
-                sb.Append($"[{snd.Category}]{customFlag} {snd.OriginalPath}  ->  {snd.ConvertedPath}{detail}\n");
+                sb.Append($"[{snd.Category}]{vanillaTag}{customFlag} {snd.OriginalPath}  ->  {snd.ConvertedPath}{detail}\n");
             }
         }
 
@@ -393,79 +1096,6 @@ public static class LegacyConverterService
         return sb.ToString();
     }
 
-    public static (string ReportText, int TotalUniqueRefs) FormatBatchDependencyReport(
-        IReadOnlyList<(string FileName, LegacyDependencyReport Report)> files)
-    {
-        var imgMap = new Dictionary<string, (string Category, string Original, string Converted, bool IsCustom, HashSet<string> Sources)>(StringComparer.OrdinalIgnoreCase);
-        var sndMap = new Dictionary<string, (string Original, string Converted, bool IsCustom, HashSet<string> Sources)>(StringComparer.OrdinalIgnoreCase);
-        var oidMap = new Dictionary<int, HashSet<string>>();
-
-        foreach (var (fileName, report) in files)
-        {
-            foreach (ReferencedAsset img in report.Images)
-            {
-                string key = $"{img.Category}|{img.OriginalPath}";
-                if (!imgMap.TryGetValue(key, out var entry))
-                {
-                    entry = (img.Category, img.OriginalPath, img.ConvertedPath, img.IsCustomPath, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-                    imgMap[key] = entry;
-                }
-                entry.Sources.Add(fileName);
-            }
-
-            foreach (ReferencedAsset snd in report.Sounds)
-            {
-                string key = snd.OriginalPath;
-                if (!sndMap.TryGetValue(key, out var entry))
-                {
-                    entry = (snd.OriginalPath, snd.ConvertedPath, snd.IsCustomPath, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-                    sndMap[key] = entry;
-                }
-                entry.Sources.Add(fileName);
-            }
-
-            foreach (ReferencedObjectId obj in report.ObjectIds)
-            {
-                if (!oidMap.TryGetValue(obj.Oid, out var srcSet))
-                {
-                    srcSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    oidMap[obj.Oid] = srcSet;
-                }
-                srcSet.Add(fileName);
-            }
-        }
-
-        var sb = new StringBuilder();
-        AppendDependencyHeader(sb, $"批次彙整 ({files.Count} 個檔案)");
-
-        sb.Append($"=== 圖檔引用 ({imgMap.Count} 項) ===\n");
-        if (imgMap.Count == 0) sb.Append("（無）\n");
-        foreach (var item in imgMap.Values)
-        {
-            string customFlag = item.IsCustom ? " [自訂路徑!]" : string.Empty;
-            sb.Append($"[{item.Category}]{customFlag} {item.Original}  ->  {item.Converted}  (來源: {string.Join(", ", item.Sources.OrderBy(s => s))})\n");
-        }
-
-        sb.Append('\n');
-        sb.Append($"=== 音效引用 ({sndMap.Count} 項，舊版 .wav 需轉為 .mp3) ===\n");
-        if (sndMap.Count == 0) sb.Append("（無）\n");
-        foreach (var item in sndMap.Values.OrderBy(v => v.Converted, StringComparer.OrdinalIgnoreCase))
-        {
-            string customFlag = item.IsCustom ? " [自訂路徑!]" : string.Empty;
-            sb.Append($"[sound]{customFlag} {item.Original}  ->  {item.Converted}  (來源: {string.Join(", ", item.Sources.OrderBy(s => s))} | 需轉 .mp3)\n");
-        }
-
-        sb.Append('\n');
-        sb.Append($"=== 關聯物件 ID / opoint ({oidMap.Count} 項) ===\n");
-        if (oidMap.Count == 0) sb.Append("（無）\n");
-        foreach (var kv in oidMap.OrderBy(k => k.Key))
-        {
-            sb.Append($"oid {kv.Key}  (引用者: {string.Join(", ", kv.Value.OrderBy(s => s))})\n");
-        }
-
-        return (sb.ToString(), imgMap.Count + sndMap.Count + oidMap.Count);
-    }
-
     private static void AppendDependencyHeader(StringBuilder sb, string? sourceLabel)
     {
         if (!string.IsNullOrWhiteSpace(sourceLabel))
@@ -474,27 +1104,9 @@ public static class LegacyConverterService
         }
 
         sb.Append("[路徑與補檔提醒]\n");
-        sb.Append("- 新版 (LF2R) 預設將圖檔集中放進 sys/、音檔集中放進 mp3/（以下皆已自動收斂至 sys/ 與 mp3/）。\n");
+        sb.Append("- 新版 (LF2R) 預設將圖檔集中放進 sys/、音檔集中放進 mp3/（圖檔名已先標為 TODO_原名，請手動改為新版正式檔名）。\n");
         sb.Append("- 舊版音檔皆為 .wav，移植時請記得實際轉檔為 .mp3 放入 mp3/ 資料夾（設定檔內不寫副檔名）。\n");
-        sb.Append("- 原版角與新版檔名或路徑有時不同；標記 [自訂路徑!] 代表原本不在 sprite\\sys\\ 或 data\\ 下，請留意搬移及檔名是否撞名。\n\n");
-    }
-
-    public static string GetSuggestedOutputFileName(string inputFileName)
-    {
-        if (inputFileName.StartsWith("old_", StringComparison.OrdinalIgnoreCase))
-        {
-            return "new_" + inputFileName[4..];
-        }
-
-        string ext = Path.GetExtension(inputFileName);
-        string stem = Path.GetFileNameWithoutExtension(inputFileName);
-        if (stem.EndsWith(".dat", StringComparison.OrdinalIgnoreCase))
-        {
-            string baseName = stem[..^4];
-            return $"{baseName}_new.dat{ext}";
-        }
-
-        return $"{stem}_new{ext}";
+        sb.Append("- 標記 [自訂路徑!] 代表原本不在 sprite\\sys\\ 或 data\\ 下，請留意搬移及檔名是否撞名。\n\n");
     }
 
     public static string InferObjectNameFromFilePath(string filePath)
@@ -504,6 +1116,39 @@ public static class LegacyConverterService
         if (stem.StartsWith("old_", StringComparison.OrdinalIgnoreCase)) stem = stem[4..];
         if (stem.EndsWith("-r", StringComparison.OrdinalIgnoreCase)) stem = stem[..^2];
         return string.IsNullOrWhiteSpace(stem) ? "object" : stem;
+    }
+
+    private static List<string> DetectDistinctCanvasSizes(string[] lines)
+    {
+        var sizes = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool inBmp = false;
+
+        foreach (string raw in lines)
+        {
+            string t = raw.Trim();
+            if (t.Equals("<bmp_begin>", StringComparison.OrdinalIgnoreCase)) { inBmp = true; continue; }
+            if (t.Equals("<bmp_end>", StringComparison.OrdinalIgnoreCase)) break;
+            if (!inBmp) continue;
+
+            Match m = FileLineRegex.Match(t);
+            if (!m.Success) continue;
+
+            string? w = null, h = null;
+            foreach (var (key, values) in ParseColonKeyValues(m.Groups[3].Value))
+            {
+                if (key.Equals("w", StringComparison.OrdinalIgnoreCase)) w = values[0];
+                else if (key.Equals("h", StringComparison.OrdinalIgnoreCase)) h = values[0];
+            }
+
+            if (w != null && h != null)
+            {
+                string tag = $"{w}x{h}";
+                if (seen.Add(tag)) sizes.Add(tag);
+            }
+        }
+
+        return sizes;
     }
 
     private static ResolvedConfig ResolveConfig(string[] lines, LegacyConvertOptions opt)
@@ -601,39 +1246,6 @@ public static class LegacyConverterService
         }
 
         return (null, null, null);
-    }
-
-    private static List<string> DetectDistinctCanvasSizes(string[] lines)
-    {
-        var sizes = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        bool inBmp = false;
-
-        foreach (string raw in lines)
-        {
-            string t = raw.Trim();
-            if (t.Equals("<bmp_begin>", StringComparison.OrdinalIgnoreCase)) { inBmp = true; continue; }
-            if (t.Equals("<bmp_end>", StringComparison.OrdinalIgnoreCase)) break;
-            if (!inBmp) continue;
-
-            Match m = FileLineRegex.Match(t);
-            if (!m.Success) continue;
-
-            string? w = null, h = null;
-            foreach (var (key, values) in ParseColonKeyValues(m.Groups[3].Value))
-            {
-                if (key.Equals("w", StringComparison.OrdinalIgnoreCase)) w = values[0];
-                else if (key.Equals("h", StringComparison.OrdinalIgnoreCase)) h = values[0];
-            }
-
-            if (w != null && h != null)
-            {
-                string tag = $"{w}x{h}";
-                if (seen.Add(tag)) sizes.Add(tag);
-            }
-        }
-
-        return sizes;
     }
 
     private static bool DetectIsCharacter(string[] lines)
@@ -743,7 +1355,7 @@ public static class LegacyConverterService
             {
                 AppendAssetTodoOnce(sb, ref todoAssetNoteAdded, config, todoItems);
                 string val = line.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[1];
-                string converted = ConvertAssetPath(val, AssetKind.Head);
+                string converted = ConvertAssetPath(val);
                 deps.Images.Add(new ReferencedAsset("head", val, converted, null, IsCustomImagePath(val)));
                 sb.Append("head ").Append(converted).Append('\n');
                 continue;
@@ -754,7 +1366,7 @@ public static class LegacyConverterService
             {
                 AppendAssetTodoOnce(sb, ref todoAssetNoteAdded, config, todoItems);
                 string val = line.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[1];
-                string converted = ConvertAssetPath(val, AssetKind.Small);
+                string converted = ConvertAssetPath(val);
                 deps.Images.Add(new ReferencedAsset("small", val, converted, null, IsCustomImagePath(val)));
                 sb.Append("small ").Append(converted).Append('\n');
                 continue;
@@ -766,7 +1378,7 @@ public static class LegacyConverterService
                 AppendAssetTodoOnce(sb, ref todoAssetNoteAdded, config, todoItems);
                 string fileKey = fileMatch.Groups[1].Value;
                 string rawFilePath = fileMatch.Groups[2].Value;
-                string filePath = ConvertAssetPath(rawFilePath, AssetKind.Sheet);
+                string filePath = ConvertAssetPath(rawFilePath);
                 var kvPairs = ParseColonKeyValues(fileMatch.Groups[3].Value);
 
                 string? origW = null, origH = null, newW = null, newH = null, row = null, col = null;
@@ -912,7 +1524,7 @@ public static class LegacyConverterService
         List<string> todoItems)
     {
         if (added) return;
-        string msg = $"確認新版重繪圖檔路徑 (-r / _x3)、圖集範圍 (file/row/col)，目前套用偏移 ({config.OffsetX}, {config.OffsetY})";
+        string msg = $"請將下方 sys/TODO_原名 改為新版實際檔名 (如 -r / _x3)，並核對圖集範圍 (file/row/col)，目前偏移 ({config.OffsetX}, {config.OffsetY})";
         todoItems.Add(msg);
         if (config.IncludeTodoComments)
         {
@@ -969,7 +1581,7 @@ public static class LegacyConverterService
                     if (!string.IsNullOrEmpty(inner)) blockContent.Add(inner);
                     i++;
                 }
-                i++; // skip *_end:
+                i++;
 
                 string convertedSub = ConvertSubBlock(startTag, string.Join(' ', blockContent), config, parsedFrameId, deps);
                 if (!string.IsNullOrEmpty(convertedSub)) subBlocks.Add(convertedSub);
@@ -1209,9 +1821,7 @@ public static class LegacyConverterService
         return "mp3/" + fileName;
     }
 
-    private enum AssetKind { Head, Small, Sheet }
-
-    private static string ConvertAssetPath(string raw, AssetKind kind)
+    private static string ConvertAssetPath(string raw)
     {
         string path = raw.Trim().Replace('\\', '/');
         if (path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))
@@ -1221,24 +1831,7 @@ public static class LegacyConverterService
 
         int slashIdx = path.LastIndexOf('/');
         string file = slashIdx >= 0 ? path[(slashIdx + 1)..] : path;
-
-        string renamed = kind switch
-        {
-            AssetKind.Head => file + "-r",
-            AssetKind.Small => file + "_x3",
-            AssetKind.Sheet => InsertRBeforeLastUnderscore(file),
-            _ => file
-        };
-
-        return "sys/" + renamed;
-    }
-
-    private static string InsertRBeforeLastUnderscore(string file)
-    {
-        int underscoreIdx = file.LastIndexOf('_');
-        return underscoreIdx > 0
-            ? $"{file[..underscoreIdx]}-r{file[underscoreIdx..]}"
-            : $"{file}-r";
+        return "sys/TODO_" + file;
     }
 
     private static string RepeatPair(string pair, int count) =>

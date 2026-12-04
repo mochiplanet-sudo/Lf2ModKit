@@ -5,6 +5,15 @@
              AllowDrop="True"
              PreviewDragOver="UserControl_PreviewDragOver"
              PreviewDrop="UserControl_PreviewDrop">
+    <UserControl.Resources>
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="#2D2D32"/>
+            <Setter Property="Foreground" Value="#E6E6E6"/>
+            <Setter Property="BorderBrush" Value="#505058"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+        </Style>
+    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -20,15 +29,12 @@
                         <ColumnDefinition Width="76"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="來源路徑：" VerticalAlignment="Center"/>
                     <TextBox Grid.Column="1" x:Name="TxtSourcePath" IsReadOnly="True" VerticalContentAlignment="Center"
-                             Padding="6,4" Text="（未指定檔案或資料夾，可將 .txt 或資料夾拖入視窗，或直接貼在下方左側欄）"/>
+                             Padding="6,4" Text="（未指定檔案，可將 .txt 拖入視窗，或直接貼在下方左側欄）"/>
                     <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0"
                             Click="BtnOpenFile_Click"/>
-                    <Button Grid.Column="3" Content="開啟資料夾..." Margin="6,0,0,0"
-                            Click="BtnOpenFolder_Click"/>
                 </Grid>
 
                 <WrapPanel Margin="0,0,0,6">
@@ -39,6 +45,10 @@
                     <CheckBox x:Name="ChkIncludeTodo" Content="輸出 TODO 註解" IsChecked="True"
                               VerticalAlignment="Center" Margin="0,0,16,4"
                               Checked="Option_Changed" Unchecked="Option_Changed"/>
+
+                    <CheckBox x:Name="ChkPackAssets" Content="另存時同時打包資源到 [角色名]/app" IsChecked="False"
+                              VerticalAlignment="Center" Margin="0,0,16,4"
+                              Checked="PackOption_Changed" Unchecked="PackOption_Changed"/>
 
                     <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
                         <TextBlock Text="偏移 X,Y：" VerticalAlignment="Center"/>
@@ -72,6 +82,24 @@
                                  TextChanged="Option_Changed"/>
                     </StackPanel>
                 </WrapPanel>
+
+                <Grid x:Name="RowPackRoot" Margin="0,2,0,6" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="92"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="資源搜尋目錄：" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="1" x:Name="TxtPackSourceRoot" VerticalContentAlignment="Center"
+                             Padding="6,3" Text=""
+                             ToolTip="指定包含 sprite/、data/ 的 LF2 主目錄（設定後切換其他 .txt 不會被覆蓋）"/>
+                    <Button Grid.Column="2" Content="選擇目錄..." Margin="6,0,0,0"
+                            Click="BtnBrowsePackRoot_Click"/>
+                    <CheckBox Grid.Column="3" x:Name="ChkSkipVanillaSounds" Content="略過原版共用音效 (001~099)"
+                              IsChecked="True" VerticalAlignment="Center" Margin="12,0,0,0"
+                              ToolTip="勾選後不重複抓取經典 data\001~099.wav 音效"/>
+                </Grid>
 
                 <TextBlock x:Name="TxtDetectSummary"
                            Text="偵測資訊：等待輸入來源..."
@@ -115,18 +143,19 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" x:Name="BtnTabPreview" Content="新版 LF2R 預覽" Padding="10,3"
+                        <Button Grid.Column="0" x:Name="BtnTabPreview" Content="LF2R 預覽" Padding="8,3"
+                                ToolTip="可直接在此微調名稱、圖檔與音效路徑"
                                 Click="BtnTabPreview_Click"/>
-                        <Button Grid.Column="1" x:Name="BtnTabRefs" Content="引用資源清單 (0)" Padding="10,3" Margin="6,0,0,0"
+                        <Button Grid.Column="1" x:Name="BtnTabRefs" Content="資源清單 (0)" Padding="8,3" Margin="6,0,0,0"
                                 Click="BtnTabRefs_Click"/>
-                        <Button Grid.Column="3" x:Name="BtnCopy" Content="複製結果" Padding="10,3" Margin="6,0,0,0"
+                        <Button Grid.Column="3" x:Name="BtnCopy" Content="複製結果" Padding="8,3" Margin="6,0,0,0"
                                 Click="BtnCopyOutput_Click"/>
-                        <Button Grid.Column="4" x:Name="BtnExport" Content="另存..." Padding="10,3" Margin="6,0,0,0"
+                        <Button Grid.Column="4" x:Name="BtnExport" Content="另存..." MinWidth="96" Padding="8,3" Margin="6,0,0,0"
                                 Click="BtnExport_Click"/>
                     </Grid>
 
                     <Grid>
-                        <TextBox x:Name="TxtOutput" IsReadOnly="True"
+                        <TextBox x:Name="TxtOutput" AcceptsReturn="True"
                                  FontFamily="Consolas" FontSize="12"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
                         <TextBox x:Name="TxtReferences" IsReadOnly="True" Visibility="Collapsed"
@@ -137,12 +166,20 @@
             </Border>
         </Grid>
 
-        <StackPanel Grid.Row="2" Margin="0,10,0,0">
-            <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
                 <TextBlock x:Name="TxtStatus"
-                           Text="就緒：可拖入 .txt 檔或資料夾，或直接貼上舊版內容進行即時轉換。"
+                           Text="就緒：可拖入 .txt 檔，或直接貼上舊版內容進行即時轉換。"
                            Foreground="#81C784" TextWrapping="Wrap"/>
             </Border>
-        </StackPanel>
+            <Button Grid.Column="1" x:Name="BtnOpenOutputFolder" Content="開輸出夾"
+                    IsEnabled="False" Padding="12,6" Margin="8,0,0,0"
+                    ToolTip="打開最近一次儲存或打包的輸出位置"
+                    Click="BtnOpenOutputFolder_Click"/>
+        </Grid>
     </Grid>
 </UserControl>
