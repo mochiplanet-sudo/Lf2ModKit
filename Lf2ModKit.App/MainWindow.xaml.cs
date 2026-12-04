@@ -11,6 +11,8 @@ using Lf2ModKit.App.Modules.LegacyConverter;
 using Lf2ModKit.App.Modules.LegacySheetConverter;
 using Lf2ModKit.App.Modules.SpriteBgRemover;
 using Lf2ModKit.App.Modules.FrameInspector;
+using Lf2ModKit.App.Modules.BgEditor;
+using Lf2ModKit.App.Controls;
 
 namespace Lf2ModKit.App;
 
@@ -40,6 +42,7 @@ public partial class MainWindow : Window
         _modules.Add(new AtlasRenumberModule());
         _modules.Add(new FrameInspectorModule());
         _modules.Add(new SpriteBgRemoverModule());
+        _modules.Add(new BgEditorModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)
