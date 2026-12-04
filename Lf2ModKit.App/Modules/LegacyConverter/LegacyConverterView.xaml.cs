@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -7,19 +6,15 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Threading;
-using Microsoft.Win32;
+using Lf2ModKit.App.Common;
 using Lf2ModKit.Core.LegacyConverter;
+using Microsoft.Win32;
 
 namespace Lf2ModKit.App.Modules.LegacyConverter;
 
 public partial class LegacyConverterView : UserControl
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
-    private static readonly Brush SuccessBg = CreateFrozenBrush(0x1B, 0x3A, 0x24);
-    private static readonly Brush SuccessFg = CreateFrozenBrush(0x81, 0xC7, 0x84);
-    private static readonly Brush ErrorBg = CreateFrozenBrush(0x3E, 0x1A, 0x1E);
-    private static readonly Brush ErrorFg = CreateFrozenBrush(0xFF, 0x8A, 0x80);
     private static readonly Brush ActiveTabBg = CreateFrozenBrush(0x3A, 0x3A, 0x46);
     private static readonly Brush ActiveTabBorder = CreateFrozenBrush(0x56, 0x9C, 0xD6);
 
@@ -31,7 +26,6 @@ public partial class LegacyConverterView : UserControl
 
     private string? _lastOutputTargetPath;
     private bool _lastOutputIsFolder;
-    private DispatcherTimer? _exportFeedbackTimer;
 
     public LegacyConverterView()
     {
@@ -48,31 +42,27 @@ public partial class LegacyConverterView : UserControl
         return brush;
     }
 
-    private void UserControl_PreviewDragOver(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop))
-        {
-            e.Effects = DragDropEffects.Copy;
-            e.Handled = true;
-        }
-    }
+    private void UserControl_PreviewDragOver(object sender, DragEventArgs e) =>
+        FileDropHelper.HandleDragOver(e, allowFiles: true, allowDirectories: true);
 
     private void UserControl_PreviewDrop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        if (!FileDropHelper.TryGetDroppedPath(
+                e,
+                out string target,
+                out bool isDirectory,
+                allowFiles: true,
+                allowDirectories: true))
+        {
             return;
-
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0)
-            return;
+        }
 
         e.Handled = true;
-        string target = paths[0];
-
-        if (File.Exists(target))
+        if (!isDirectory)
         {
             LoadSingleFile(target);
         }
-        else if (Directory.Exists(target))
+        else
         {
             SetStatusError("請拖入單一 .txt 檔案；若要設定「資源搜尋目錄」，請勾選打包選項後點「選擇目錄...」。");
         }
@@ -115,7 +105,6 @@ public partial class LegacyConverterView : UserControl
     {
         _loadedFilePath = null;
         TxtSourcePath.Text = "（未指定檔案，可將 .txt 拖入視窗，或直接貼在下方左側欄）";
-        ResetExportFeedbackImmediate();
 
         _suppressSourceChanged = true;
         TxtSource.Clear();
@@ -173,7 +162,6 @@ public partial class LegacyConverterView : UserControl
     private void PackOption_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
-        ResetExportFeedbackImmediate();
         UpdatePackOptionVisuals();
         if (ChkPackAssets.IsChecked == true)
         {
@@ -191,45 +179,8 @@ public partial class LegacyConverterView : UserControl
 
     private void UpdateExportButtonText()
     {
-        if (!_isInitialized) return;
+        if (!_isInitialized || !BtnExport.IsEnabled) return;
         BtnExport.Content = ChkPackAssets.IsChecked == true ? "另存+打包..." : "另存...";
-    }
-
-    private void ShowExportFeedback(string label, bool isWarning)
-    {
-        if (_exportFeedbackTimer == null)
-        {
-            _exportFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
-            _exportFeedbackTimer.Tick += (_, _) => ResetExportFeedbackImmediate();
-        }
-        else
-        {
-            _exportFeedbackTimer.Stop();
-        }
-
-        BtnExport.IsHitTestVisible = false;
-        BtnExport.Content = label;
-        BtnExport.Background = isWarning ? ErrorBg : SuccessBg;
-        BtnExport.BorderBrush = isWarning ? ErrorFg : SuccessFg;
-        BtnExport.Foreground = isWarning ? ErrorFg : SuccessFg;
-        BtnExport.FontWeight = FontWeights.Bold;
-
-        _exportFeedbackTimer.Start();
-    }
-
-    private void ResetExportFeedbackImmediate()
-    {
-        if (_exportFeedbackTimer != null)
-        {
-            _exportFeedbackTimer.Stop();
-        }
-
-        BtnExport.IsHitTestVisible = true;
-        BtnExport.ClearValue(BackgroundProperty);
-        BtnExport.ClearValue(BorderBrushProperty);
-        BtnExport.ClearValue(ForegroundProperty);
-        BtnExport.FontWeight = FontWeights.Normal;
-        UpdateExportButtonText();
     }
 
     private void AutoFillPackSourceRootIfEmpty()
@@ -289,13 +240,19 @@ public partial class LegacyConverterView : UserControl
             return;
         }
 
-        Clipboard.SetText(textToCopy);
-        SetStatusSuccess($"已將{label}複製到剪貼簿。");
+        if (ClipboardHelper.CopyWithFeedback(textToCopy, BtnCopy))
+        {
+            SetStatusSuccess($"已將{label}複製到剪貼簿。");
+        }
+        else
+        {
+            SetStatusError("剪貼簿目前被其他程式佔用，請稍後再試。");
+        }
     }
 
     private void BtnExport_Click(object sender, RoutedEventArgs e)
     {
-        if (_exportFeedbackTimer?.IsEnabled == true)
+        if (!BtnExport.IsEnabled)
             return;
 
         if (string.IsNullOrEmpty(TxtOutput.Text))
@@ -331,7 +288,7 @@ public partial class LegacyConverterView : UserControl
                 _lastOutputIsFolder = false;
                 BtnOpenOutputFolder.IsEnabled = true;
 
-                ShowExportFeedback("已儲存!", isWarning: false);
+                SaveFeedbackHelper.ShowSavedFeedback(BtnExport, "已儲存!");
                 SetStatusSuccess($"已匯出至：{dlg.FileName}");
             }
             catch (Exception ex)
@@ -349,37 +306,9 @@ public partial class LegacyConverterView : UserControl
             return;
         }
 
-        try
+        if (!SaveFeedbackHelper.OpenOutputLocation(_lastOutputTargetPath, selectFile: !_lastOutputIsFolder))
         {
-            if (_lastOutputIsFolder)
-            {
-                if (!Directory.Exists(_lastOutputTargetPath))
-                {
-                    SetStatusError($"找不到輸出資料夾：{_lastOutputTargetPath}");
-                    return;
-                }
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_lastOutputTargetPath}\"") { UseShellExecute = true });
-            }
-            else if (File.Exists(_lastOutputTargetPath))
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastOutputTargetPath}\"") { UseShellExecute = true });
-            }
-            else
-            {
-                string? parent = Path.GetDirectoryName(_lastOutputTargetPath);
-                if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
-                {
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{parent}\"") { UseShellExecute = true });
-                }
-                else
-                {
-                    SetStatusError($"找不到輸出路徑：{_lastOutputTargetPath}");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            SetStatusError($"開啟資料夾失敗：{ex.Message}");
+            SetStatusError($"找不到輸出路徑：{_lastOutputTargetPath}");
         }
     }
 
@@ -445,12 +374,12 @@ public partial class LegacyConverterView : UserControl
 
             if (missing > 0 || dup > 0)
             {
-                ShowExportFeedback("已建夾(有缺)", isWarning: true);
+                SaveFeedbackHelper.ShowSavedFeedback(BtnExport, "已建夾(有缺)");
                 SetStatusError($"已打包至 {packResult.PackageFolder}（就緒 {ready}、待轉 {rawTodo}、略過原版 {skipped}），另有缺檔 {missing} 項／同名衝突 {dup} 筆，請查看右側清單！");
             }
             else
             {
-                ShowExportFeedback("已打包!", isWarning: false);
+                SaveFeedbackHelper.ShowSavedFeedback(BtnExport, "已打包!");
                 SetStatusSuccess($"已打包至 {packResult.PackageFolder}：就緒 {ready}、待轉檔 _raw_todo {rawTodo}、略過原版音效 {skipped}、缺檔 0 項。");
             }
         }
@@ -487,7 +416,6 @@ public partial class LegacyConverterView : UserControl
             string content = File.ReadAllText(filePath, Encoding.UTF8);
             _loadedFilePath = filePath;
             TxtSourcePath.Text = filePath;
-            ResetExportFeedbackImmediate();
             AutoFillPackSourceRootIfEmpty();
 
             _suppressSourceChanged = true;
@@ -648,17 +576,9 @@ public partial class LegacyConverterView : UserControl
             && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out b);
     }
 
-    private void SetStatusSuccess(string message)
-    {
-        StatusBanner.Background = SuccessBg;
-        TxtStatus.Foreground = SuccessFg;
-        TxtStatus.Text = message;
-    }
+    private void SetStatusSuccess(string message) =>
+        StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, message);
 
-    private void SetStatusError(string message)
-    {
-        StatusBanner.Background = ErrorBg;
-        TxtStatus.Foreground = ErrorFg;
-        TxtStatus.Text = message;
-    }
+    private void SetStatusError(string message) =>
+        StatusBannerHelper.SetError(StatusBanner, TxtStatus, message);
 }

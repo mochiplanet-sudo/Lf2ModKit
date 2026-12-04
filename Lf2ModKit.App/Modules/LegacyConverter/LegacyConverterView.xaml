@@ -5,15 +5,6 @@
              AllowDrop="True"
              PreviewDragOver="UserControl_PreviewDragOver"
              PreviewDrop="UserControl_PreviewDrop">
-    <UserControl.Resources>
-        <Style TargetType="ToolTip">
-            <Setter Property="Background" Value="#2D2D32"/>
-            <Setter Property="Foreground" Value="#E6E6E6"/>
-            <Setter Property="BorderBrush" Value="#505058"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="8,5"/>
-        </Style>
-    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

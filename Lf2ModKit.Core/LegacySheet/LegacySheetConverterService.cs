@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Lf2ModKit.Core.Common;
 using SkiaSharp;
 
 namespace Lf2ModKit.Core.LegacySheet;
@@ -33,29 +34,8 @@ public sealed record SheetRepackResult(
 
 public static class LegacySheetConverterService
 {
-    public static bool TryGetImageSize(string sourcePath, out int width, out int height)
-    {
-        width = 0;
-        height = 0;
-        if (!File.Exists(sourcePath))
-            return false;
-
-        try
-        {
-            using var fs = File.OpenRead(sourcePath);
-            var info = SKBitmap.DecodeBounds(fs);
-            if (info.Width <= 0 || info.Height <= 0)
-                return false;
-
-            width = info.Width;
-            height = info.Height;
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool TryGetImageSize(string sourcePath, out int width, out int height) =>
+        SkiaImageHelper.TryGetDimensions(sourcePath, out width, out height);
 
     public static SheetRepackResult Repack(string sourcePath, SheetRepackOptions opt)
     {
@@ -143,10 +123,7 @@ public static class LegacySheetConverterService
                 }
             }
 
-            using var outImage = SKImage.FromBitmap(dstBitmap);
-            using var encoded = outImage.Encode(SKEncodedImageFormat.Png, 100);
-            if (encoded is null)
-                return Fail("編碼輸出 PNG 失敗。", srcW, srcH, dstCellW, dstCellH, outImgW, outImgH, outCols, outRows);
+            byte[] pngBytes = SkiaImageHelper.EncodePng(dstBitmap);
 
             int fullPitchW = opt.Columns * pitchX;
             int fullPitchH = opt.Rows * pitchY;
@@ -170,7 +147,7 @@ public static class LegacySheetConverterService
                 outImgH,
                 outCols,
                 outRows,
-                encoded.ToArray());
+                pngBytes);
         }
         catch (Exception ex)
         {

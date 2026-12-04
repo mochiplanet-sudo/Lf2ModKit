@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using Lf2ModKit.Core.Common;
 using SkiaSharp;
 
 namespace Lf2ModKit.Core.SpriteBgRemover;
@@ -183,10 +184,7 @@ public static class SpriteBgRemoverService
                 }
             }
 
-            using var outImage = SKImage.FromBitmap(dstBitmap);
-            using var encoded = outImage.Encode(SKEncodedImageFormat.Png, 100);
-            if (encoded is null)
-                return Fail("編碼輸出 PNG 失敗。", imgW, imgH, cellW, cellH, cols, rows);
+            byte[] pngBytes = SkiaImageHelper.EncodePng(dstBitmap);
 
             string tileNote = isTiled
                 ? $"分格 {cellW}×{cellH}（{cols}×{rows} 格）"
@@ -202,7 +200,7 @@ public static class SpriteBgRemoverService
             string msg = $"處理完成：{imgW}×{imgH} px（{tileNote}）{ruleNote}{remainderNote}";
 
             return new BgRemovalResult(
-                true, msg, imgW, imgH, cellW, cellH, cols, rows, encoded.ToArray());
+                true, msg, imgW, imgH, cellW, cellH, cols, rows, pngBytes);
         }
         catch (Exception ex)
         {

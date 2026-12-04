@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
-using SkiaSharp;
+using Lf2ModKit.Core.Common;
 
 namespace Lf2ModKit.Core.Lf2r;
 
@@ -28,13 +28,8 @@ public static class Lf2rAtlasService
         if (opt.CellWidth <= 0 || opt.CellHeight <= 0 || opt.Columns <= 0 || opt.Rows <= 0)
             return new(false, "單格尺寸與行列數必須大於 0。", 0, 0);
 
-        using var stream = File.OpenRead(pngPath);
-        using var codec = SKCodec.Create(stream);
-        if (codec is null)
+        if (!SkiaImageHelper.TryGetDimensions(pngPath, out int imgWidth, out int imgHeight))
             return new(false, "無法解析這張圖片的格式。", 0, 0);
-
-        int imgWidth = codec.Info.Width;
-        int imgHeight = codec.Info.Height;
 
         int requiredW = opt.Columns * opt.CellWidth;
         int requiredH = opt.Rows * opt.CellHeight;

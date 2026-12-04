@@ -1,7 +1,8 @@
 <UserControl x:Class="Lf2ModKit.App.Modules.FrameInspector.FrameInspectorView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors">
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             xmlns:c="clr-namespace:Lf2ModKit.App.Controls">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -109,43 +110,23 @@
                                  FontFamily="Consolas" FontSize="11.5"
                                  SelectionChanged="ListFramesA_SelectionChanged"/>
 
-                        <Grid Grid.Column="2">
-                            <Border x:Name="ViewportA" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4"
-                                    ClipToBounds="True"
-                                    PreviewMouseWheel="ViewportA_PreviewMouseWheel"
-                                    MouseLeftButtonDown="ViewportA_MouseDown"
-                                    MouseMove="ViewportA_MouseMove"
-                                    MouseLeftButtonUp="ViewportA_MouseUp">
-                                <Canvas HorizontalAlignment="Center" VerticalAlignment="Center" Width="0" Height="0">
-                                    <Grid x:Name="CanvasHostA" Width="90" Height="90" Background="#1B1B20"
-                                          Canvas.Left="-45" Canvas.Top="-45"
-                                          RenderTransformOrigin="0.5,0.5">
-                                        <Grid.RenderTransform>
-                                            <TransformGroup>
-                                                <ScaleTransform x:Name="ScaleA" ScaleX="1" ScaleY="1"/>
-                                                <TranslateTransform x:Name="PanA" X="0" Y="0"/>
-                                            </TransformGroup>
-                                        </Grid.RenderTransform>
-                                        <Image x:Name="ImgSpriteA" Stretch="Fill"
-                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                        <Canvas x:Name="OverlayA" IsHitTestVisible="False"/>
-                                    </Grid>
-                                </Canvas>
-                            </Border>
-
-                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
-                                    Background="#CC222226" BorderBrush="#3F3F46" BorderThickness="1" CornerRadius="4" Padding="4,2">
+                        <c:ZoomPanViewport x:Name="ViewportA"
+                                           Grid.Column="2"
+                                           UseCheckerBackground="False"
+                                           ShowBackgroundToggle="True"
+                                           InteractionHint="滾輪縮放 / 拖曳平移"
+                                           EmptyText="載入 .txt 並選取影格後顯示預覽"
+                                           StageLeftButtonDown="ViewportA_StageLeftButtonDown"
+                                           StageMouseMove="ViewportA_StageMouseMove"
+                                           StageLeftButtonUp="ViewportA_StageLeftButtonUp"
+                                           StageMouseCaptureLost="ViewportA_StageMouseCaptureLost">
+                            <c:ZoomPanViewport.ToolbarExtraContent>
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock x:Name="TxtZoomA" Text="100%" VerticalAlignment="Center" Margin="4,0,6,0"
-                                               FontFamily="Consolas" FontSize="11" Foreground="#CCCCCC"/>
-                                    <Button Content="-" Padding="6,1" Margin="0,0,2,0" ToolTip="縮小" Click="BtnZoomOutA_Click"/>
-                                    <Button Content="+" Padding="6,1" Margin="0,0,4,0" ToolTip="放大" Click="BtnZoomInA_Click"/>
-                                    <Button Content="圖格" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放至符合圖格大小" Click="BtnFitCellA_Click"/>
-                                    <Button Content="全框" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放並置中顯示超出邊界的全部判定框" Click="BtnFitAllA_Click"/>
-                                    <Button Content="1:1" Padding="6,1" ToolTip="重設為 100% 並置中" Click="BtnResetZoomA_Click"/>
+                                    <Button Content="全框" Padding="6,2" Margin="0,0,2,0"
+                                            ToolTip="縮放並置中顯示超出邊界的全部判定框" Click="BtnFitAllA_Click"/>
                                 </StackPanel>
-                            </Border>
-                        </Grid>
+                            </c:ZoomPanViewport.ToolbarExtraContent>
+                        </c:ZoomPanViewport>
                     </Grid>
 
                     <TextBlock Grid.Row="3" x:Name="TxtInfoA" Margin="0,8,0,0"
@@ -308,7 +289,7 @@
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="0" x:Name="BtnUndo" Content="復原" Padding="8,4" IsEnabled="False" Click="BtnUndo_Click"/>
                         <Button Grid.Column="2" x:Name="BtnSaveTxt" Content="儲存 .txt" Padding="10,4" Margin="0,0,4,0" Click="BtnSaveTxt_Click"/>
-                        <Button Grid.Column="3" Content="另存..." Padding="8,4" Click="BtnSaveAsTxt_Click"/>
+                        <Button Grid.Column="3" x:Name="BtnSaveAsTxt" Content="另存..." Padding="8,4" Click="BtnSaveAsTxt_Click"/>
                     </Grid>
                 </Grid>
             </Border>
@@ -370,43 +351,19 @@
                                  FontFamily="Consolas" FontSize="11.5"
                                  SelectionChanged="ListFramesB_SelectionChanged"/>
 
-                        <Grid Grid.Column="2">
-                            <Border x:Name="ViewportB" Background="#141417" BorderBrush="#333337" BorderThickness="1" CornerRadius="4"
-                                    ClipToBounds="True"
-                                    PreviewMouseWheel="ViewportB_PreviewMouseWheel"
-                                    MouseLeftButtonDown="ViewportB_MouseDown"
-                                    MouseMove="ViewportB_MouseMove"
-                                    MouseLeftButtonUp="ViewportB_MouseUp">
-                                <Canvas HorizontalAlignment="Center" VerticalAlignment="Center" Width="0" Height="0">
-                                    <Grid x:Name="CanvasHostB" Width="90" Height="90" Background="#1B1B20"
-                                          Canvas.Left="-45" Canvas.Top="-45"
-                                          RenderTransformOrigin="0.5,0.5">
-                                        <Grid.RenderTransform>
-                                            <TransformGroup>
-                                                <ScaleTransform x:Name="ScaleB" ScaleX="1" ScaleY="1"/>
-                                                <TranslateTransform x:Name="PanB" X="0" Y="0"/>
-                                            </TransformGroup>
-                                        </Grid.RenderTransform>
-                                        <Image x:Name="ImgSpriteB" Stretch="Fill"
-                                               RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                        <Canvas x:Name="OverlayB" IsHitTestVisible="False"/>
-                                    </Grid>
-                                </Canvas>
-                            </Border>
-
-                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
-                                    Background="#CC222226" BorderBrush="#3F3F46" BorderThickness="1" CornerRadius="4" Padding="4,2">
+                        <c:ZoomPanViewport x:Name="ViewportB"
+                                           Grid.Column="2"
+                                           UseCheckerBackground="False"
+                                           ShowBackgroundToggle="True"
+                                           InteractionHint="滾輪縮放 / 拖曳平移"
+                                           EmptyText="載入對照 .txt 後顯示預覽">
+                            <c:ZoomPanViewport.ToolbarExtraContent>
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock x:Name="TxtZoomB" Text="100%" VerticalAlignment="Center" Margin="4,0,6,0"
-                                               FontFamily="Consolas" FontSize="11" Foreground="#CCCCCC"/>
-                                    <Button Content="-" Padding="6,1" Margin="0,0,2,0" ToolTip="縮小" Click="BtnZoomOutB_Click"/>
-                                    <Button Content="+" Padding="6,1" Margin="0,0,4,0" ToolTip="放大" Click="BtnZoomInB_Click"/>
-                                    <Button Content="圖格" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放至符合圖格大小" Click="BtnFitCellB_Click"/>
-                                    <Button Content="全框" Padding="6,1" Margin="0,0,2,0" ToolTip="縮放並置中顯示超出邊界的全部判定框" Click="BtnFitAllB_Click"/>
-                                    <Button Content="1:1" Padding="6,1" ToolTip="重設為 100% 並置中" Click="BtnResetZoomB_Click"/>
+                                    <Button Content="全框" Padding="6,2" Margin="0,0,2,0"
+                                            ToolTip="縮放並置中顯示超出邊界的全部判定框" Click="BtnFitAllB_Click"/>
                                 </StackPanel>
-                            </Border>
-                        </Grid>
+                            </c:ZoomPanViewport.ToolbarExtraContent>
+                        </c:ZoomPanViewport>
                     </Grid>
 
                     <TextBlock Grid.Row="3" x:Name="TxtInfoB" Margin="0,8,0,0"
@@ -416,12 +373,20 @@
             </Border>
         </Grid>
 
-        <StackPanel Grid.Row="2" Margin="0,10,0,0">
-            <Border x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
                 <TextBlock x:Name="TxtStatus"
                            Text="就緒：請將經典版或 LF2R 的 .txt 拖入預覽區，滾輪縮放、左鍵拖曳平移。"
                            Foreground="#81C784" TextWrapping="Wrap"/>
             </Border>
-        </StackPanel>
+            <Button Grid.Column="1" x:Name="BtnOpenOutputFolder" Content="開輸出夾"
+                    IsEnabled="False" Padding="12,6" Margin="8,0,0,0"
+                    ToolTip="開啟最近一次儲存的 .txt 所在位置"
+                    Click="BtnOpenOutputFolder_Click"/>
+        </Grid>
     </Grid>
 </UserControl>

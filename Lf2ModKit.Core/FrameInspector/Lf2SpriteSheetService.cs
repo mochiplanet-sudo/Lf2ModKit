@@ -1,3 +1,4 @@
+using Lf2ModKit.Core.Common;
 using SkiaSharp;
 
 namespace Lf2ModKit.Core.FrameInspector;
@@ -146,11 +147,10 @@ public sealed class Lf2SpriteSheetService
             return null;
         }
 
-        using var image = SKImage.FromBitmap(subset);
-        using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
+        byte[] pngBytes = SkiaImageHelper.EncodePng(subset);
 
         return new CroppedSpriteResult(
-            PngBytes: data.ToArray(),
+            PngBytes: pngBytes,
             PixelWidth: safeW,
             PixelHeight: safeH,
             LogicalWidth: sheet.CellW,

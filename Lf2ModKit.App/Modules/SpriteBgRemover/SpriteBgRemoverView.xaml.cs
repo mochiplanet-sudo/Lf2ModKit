@@ -6,11 +6,10 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Lf2ModKit.App.Common;
+using Lf2ModKit.App.Controls;
 using Lf2ModKit.Core.SpriteBgRemover;
 using Microsoft.Win32;
 
@@ -53,9 +52,14 @@ public partial class SpriteBgRemoverView : UserControl
     }
 
     private readonly bool _isInitialized;
-    private readonly DispatcherTimer _debounceTimer;
+    private readonly DebounceDispatcher _debounce = new();
     private readonly ObservableCollection<RuleViewItem> _ruleItems = new();
     private readonly List<PixelRect> _draftRects = new();
+
+    private readonly Grid _overlayContainer = new() { IsHitTestVisible = false };
+    private readonly Canvas _gridOverlay = new() { IsHitTestVisible = false };
+    private readonly Canvas _rulesOverlay = new() { IsHitTestVisible = false };
+    private readonly Canvas _selectionOverlay = new() { IsHitTestVisible = false };
 
     private bool _isLoadingControls;
     private BgRemovalParams _globalParams = new();
@@ -65,13 +69,6 @@ public partial class SpriteBgRemoverView : UserControl
 
     private int _imgWidth;
     private int _imgHeight;
-    private bool _isFit = true;
-    private double _zoom = 1.0;
-
-    private bool _isPanning;
-    private Point _panStartMouse;
-    private double _panStartH;
-    private double _panStartV;
 
     private bool _isSelecting;
     private bool _selAdditive;
@@ -82,24 +79,19 @@ public partial class SpriteBgRemoverView : UserControl
     private BgRemovalOptions? _lastOptions;
     private BgRemovalResult? _lastResult;
     private byte[]? _lastOutputPngBytes;
+    private string? _lastSavedPngPath;
 
     public SpriteBgRemoverView()
     {
         InitializeComponent();
         RulesItemsControl.ItemsSource = _ruleItems;
 
-        _debounceTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(180)
-        };
-        _debounceTimer.Tick += (_, _) =>
-        {
-            _debounceTimer.Stop();
-            CommitParamChangesAndPreview();
-        };
+        _overlayContainer.Children.Add(_gridOverlay);
+        _overlayContainer.Children.Add(_rulesOverlay);
+        _overlayContainer.Children.Add(_selectionOverlay);
+        PreviewViewport.OverlayContent = _overlayContainer;
 
         _isInitialized = true;
-        ApplyPreviewBackground();
         UpdateEditingHeaderUi();
         UpdateDraftUi();
         UpdatePreview();
@@ -123,48 +115,26 @@ public partial class SpriteBgRemoverView : UserControl
         {
             _isLoadingControls = false;
         }
-        _debounceTimer.Stop();
-        CommitParamChangesAndPreview();
-    }
-
-    private void BtnOuterTolMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtOuterTol, -1, 0, 30);
-    private void BtnOuterTolPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtOuterTol, 1, 0, 30);
-    private void BtnStrengthMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtStrength, -10, 0, 100);
-    private void BtnStrengthPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtStrength, 10, 0, 100);
-    private void BtnColorTolMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtColorTol, -5, 0, 120);
-    private void BtnColorTolPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtColorTol, 5, 0, 120);
-    private void BtnPassesMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtEdgePasses, -1, 1, 4);
-    private void BtnPassesPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtEdgePasses, 1, 1, 4);
-    private void BtnAlphaCutMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtAlphaCut, -2, 0, 64);
-    private void BtnAlphaCutPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtAlphaCut, 2, 0, 64);
-
-    private void StepIntTextBox(TextBox box, int delta, int min, int max)
-    {
-        int current = int.TryParse(box.Text, out int val) ? val : min;
-        _isLoadingControls = true;
-        try
-        {
-            box.Text = Math.Clamp(current + delta, min, max).ToString();
-        }
-        finally
-        {
-            _isLoadingControls = false;
-        }
-        _debounceTimer.Stop();
+        _debounce.Cancel();
         CommitParamChangesAndPreview();
     }
 
     private void TextBox_Changed(object sender, TextChangedEventArgs e)
     {
         if (!_isInitialized || _isLoadingControls) return;
-        _debounceTimer.Stop();
-        _debounceTimer.Start();
+        _debounce.Debounce(CommitParamChangesAndPreview);
+    }
+
+    private void NumericParam_ValueChanged(object sender, RoutedPropertyChangedEventArgs<int> e)
+    {
+        if (!_isInitialized || _isLoadingControls) return;
+        _debounce.Debounce(CommitParamChangesAndPreview);
     }
 
     private void CheckBox_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized || _isLoadingControls) return;
-        _debounceTimer.Stop();
+        _debounce.Cancel();
         CommitParamChangesAndPreview();
     }
 
@@ -174,122 +144,56 @@ public partial class SpriteBgRemoverView : UserControl
         RefreshGridOverlay();
     }
 
-    private void ChkCheckerBg_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_isInitialized) return;
-        ApplyPreviewBackground();
-    }
-
-    private void ApplyPreviewBackground()
-    {
-        if (ChkCheckerBg.IsChecked == true && TryFindResource("CheckerBrush") is Brush checker)
-            PreviewBorder.Background = checker;
-        else
-            PreviewBorder.Background = new SolidColorBrush(Color.FromRgb(20, 20, 20));
-    }
-
     #endregion
 
-    #region 縮放、平移與右鍵框選
+    #region 縮放與右鍵框選
 
-    private void BtnZoomFit_Click(object sender, RoutedEventArgs e) => SetFitZoom();
-    private void BtnZoomOut_Click(object sender, RoutedEventArgs e) => SetFixedZoom(_zoom / 1.25);
-    private void BtnZoomIn_Click(object sender, RoutedEventArgs e) => SetFixedZoom(_zoom * 1.25);
-    private void BtnZoom1x_Click(object sender, RoutedEventArgs e) => SetFixedZoom(1.0);
-    private void BtnZoom2x_Click(object sender, RoutedEventArgs e) => SetFixedZoom(2.0);
-    private void BtnZoom4x_Click(object sender, RoutedEventArgs e) => SetFixedZoom(4.0);
-    private void BtnZoom8x_Click(object sender, RoutedEventArgs e) => SetFixedZoom(8.0);
+    private void BtnZoom2x_Click(object sender, RoutedEventArgs e) => PreviewViewport.SetZoom(2.0);
+    private void BtnZoom4x_Click(object sender, RoutedEventArgs e) => PreviewViewport.SetZoom(4.0);
+    private void BtnZoom8x_Click(object sender, RoutedEventArgs e) => PreviewViewport.SetZoom(8.0);
 
-    private void PreviewScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void PreviewViewport_ZoomChanged(object? sender, double scale)
     {
-        if (_isFit && _imgWidth > 0 && _imgHeight > 0)
-            ApplyZoom();
+        double stroke = GetOverlayStroke();
+        UpdateShapeStroke(_gridOverlay, stroke);
+        UpdateBorderStroke(_rulesOverlay, stroke);
+        UpdateBorderStroke(_selectionOverlay, stroke);
     }
 
-    private void PreviewScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private void PreviewViewport_StageRightButtonDown(object? sender, ViewportMouseEventArgs e)
     {
-        if (_imgWidth <= 0 || _imgHeight <= 0) return;
-        e.Handled = true;
-
-        Point posInStage = e.GetPosition(PreviewStage);
-        Point posInViewport = e.GetPosition(PreviewScrollViewer);
-
-        double factor = e.Delta > 0 ? 1.25 : (1.0 / 1.25);
-        _isFit = false;
-        _zoom = Math.Clamp(_zoom * factor, 0.25, 16.0);
-
-        ApplyZoom();
-        PreviewScrollViewer.UpdateLayout();
-
-        if (PreviewScrollViewer.ScrollableWidth > 0)
-            PreviewScrollViewer.ScrollToHorizontalOffset(
-                Math.Clamp(posInStage.X * _zoom - posInViewport.X, 0, PreviewScrollViewer.ScrollableWidth));
-        if (PreviewScrollViewer.ScrollableHeight > 0)
-            PreviewScrollViewer.ScrollToVerticalOffset(
-                Math.Clamp(posInStage.Y * _zoom - posInViewport.Y, 0, PreviewScrollViewer.ScrollableHeight));
-    }
-
-    private void PreviewScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (_isSelecting) return;
-        if (e.OriginalSource is DependencyObject dep && IsInsideScrollBar(dep))
-            return;
-        if (PreviewScrollViewer.ScrollableWidth <= 0 && PreviewScrollViewer.ScrollableHeight <= 0)
-            return;
-
-        _isPanning = true;
-        _panStartMouse = e.GetPosition(PreviewScrollViewer);
-        _panStartH = PreviewScrollViewer.HorizontalOffset;
-        _panStartV = PreviewScrollViewer.VerticalOffset;
-        PreviewScrollViewer.Cursor = Cursors.Hand;
-        PreviewScrollViewer.CaptureMouse();
-        e.Handled = true;
-    }
-
-    private void PreviewScrollViewer_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (_imgWidth <= 0 || _imgHeight <= 0 || _isPanning) return;
-        if (e.OriginalSource is DependencyObject dep && IsInsideScrollBar(dep))
+        if (_imgWidth <= 0 || _imgHeight <= 0)
             return;
 
         _isSelecting = true;
+        PreviewViewport.AllowLeftButtonPan = false;
         _selAdditive = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
-        _selStartScreen = e.GetPosition(PreviewScrollViewer);
-        _selStartStage = ClampToImage(e.GetPosition(PreviewStage));
+        _selStartScreen = e.MouseArgs.GetPosition(PreviewViewport);
+        _selStartStage = ClampToImage(e.StagePosition);
         _selCurrentStage = _selStartStage;
 
-        PreviewScrollViewer.Cursor = Cursors.Cross;
-        PreviewScrollViewer.CaptureMouse();
+        PreviewViewport.SetViewportCursor(Cursors.Cross);
+        PreviewViewport.CaptureViewportMouse();
         RefreshSelectionOverlay(includeLiveDrag: true);
         e.Handled = true;
     }
 
-    private void PreviewScrollViewer_PreviewMouseMove(object sender, MouseEventArgs e)
+    private void PreviewViewport_StageMouseMove(object? sender, ViewportMouseEventArgs e)
     {
-        if (_isPanning)
-        {
-            Point cur = e.GetPosition(PreviewScrollViewer);
-            PreviewScrollViewer.ScrollToHorizontalOffset(_panStartH - (cur.X - _panStartMouse.X));
-            PreviewScrollViewer.ScrollToVerticalOffset(_panStartV - (cur.Y - _panStartMouse.Y));
-        }
-        else if (_isSelecting)
-        {
-            _selCurrentStage = ClampToImage(e.GetPosition(PreviewStage));
-            RefreshSelectionOverlay(includeLiveDrag: true);
-        }
+        if (!_isSelecting)
+            return;
+
+        _selCurrentStage = ClampToImage(e.StagePosition);
+        RefreshSelectionOverlay(includeLiveDrag: true);
     }
 
-    private void PreviewScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private void PreviewViewport_StageRightButtonUp(object? sender, ViewportMouseEventArgs e)
     {
-        EndPan();
-    }
+        if (!_isSelecting)
+            return;
 
-    private void PreviewScrollViewer_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (!_isSelecting) return;
-
-        Point endScreen = e.GetPosition(PreviewScrollViewer);
-        _selCurrentStage = ClampToImage(e.GetPosition(PreviewStage));
+        Point endScreen = e.MouseArgs.GetPosition(PreviewViewport);
+        _selCurrentStage = ClampToImage(e.StagePosition);
         bool dragged = Math.Abs(endScreen.X - _selStartScreen.X) >= 3.0 ||
                        Math.Abs(endScreen.Y - _selStartScreen.Y) >= 3.0;
 
@@ -297,28 +201,18 @@ public partial class SpriteBgRemoverView : UserControl
         e.Handled = true;
     }
 
-    private void PreviewScrollViewer_LostMouseCapture(object sender, MouseEventArgs e)
+    private void PreviewViewport_StageMouseCaptureLost(object? sender, EventArgs e)
     {
-        EndPan();
         if (_isSelecting)
             EndSelection(commitRect: false);
-    }
-
-    private void EndPan()
-    {
-        if (!_isPanning) return;
-        _isPanning = false;
-        PreviewScrollViewer.Cursor = null;
-        if (PreviewScrollViewer.IsMouseCaptured)
-            PreviewScrollViewer.ReleaseMouseCapture();
     }
 
     private void EndSelection(bool commitRect)
     {
         _isSelecting = false;
-        PreviewScrollViewer.Cursor = null;
-        if (PreviewScrollViewer.IsMouseCaptured)
-            PreviewScrollViewer.ReleaseMouseCapture();
+        PreviewViewport.AllowLeftButtonPan = true;
+        PreviewViewport.SetViewportCursor(null);
+        PreviewViewport.ReleaseViewportMouseCapture();
 
         if (commitRect)
         {
@@ -351,70 +245,7 @@ public partial class SpriteBgRemoverView : UserControl
         return new PixelRect(x1, y1, Math.Max(0, x2 - x1), Math.Max(0, y2 - y1));
     }
 
-    private void SetFitZoom()
-    {
-        _isFit = true;
-        ApplyZoom();
-        PreviewScrollViewer.ScrollToHorizontalOffset(0);
-        PreviewScrollViewer.ScrollToVerticalOffset(0);
-    }
-
-    private void SetFixedZoom(double newZoom)
-    {
-        if (_imgWidth <= 0 || _imgHeight <= 0) return;
-
-        double oldZoom = Math.Max(0.1, _zoom);
-        double centerX = (PreviewScrollViewer.HorizontalOffset + PreviewScrollViewer.ViewportWidth * 0.5) / oldZoom;
-        double centerY = (PreviewScrollViewer.VerticalOffset + PreviewScrollViewer.ViewportHeight * 0.5) / oldZoom;
-
-        _isFit = false;
-        _zoom = Math.Clamp(newZoom, 0.25, 16.0);
-        ApplyZoom();
-        PreviewScrollViewer.UpdateLayout();
-
-        if (PreviewScrollViewer.ScrollableWidth > 0)
-            PreviewScrollViewer.ScrollToHorizontalOffset(
-                Math.Clamp(centerX * _zoom - PreviewScrollViewer.ViewportWidth * 0.5, 0, PreviewScrollViewer.ScrollableWidth));
-        if (PreviewScrollViewer.ScrollableHeight > 0)
-            PreviewScrollViewer.ScrollToVerticalOffset(
-                Math.Clamp(centerY * _zoom - PreviewScrollViewer.ViewportHeight * 0.5, 0, PreviewScrollViewer.ScrollableHeight));
-    }
-
-    private void ApplyZoom()
-    {
-        if (_imgWidth <= 0 || _imgHeight <= 0)
-        {
-            PreviewStage.LayoutTransform = Transform.Identity;
-            TxtZoom.Text = "—";
-            return;
-        }
-
-        if (_isFit)
-        {
-            if (PreviewScrollViewer.ViewportWidth <= 0 || PreviewScrollViewer.ViewportHeight <= 0)
-                return;
-
-            double vw = Math.Max(1.0, PreviewScrollViewer.ViewportWidth - 12.0);
-            double vh = Math.Max(1.0, PreviewScrollViewer.ViewportHeight - 12.0);
-            _zoom = Math.Clamp(Math.Min(vw / _imgWidth, vh / _imgHeight), 0.1, 16.0);
-        }
-        else
-        {
-            _zoom = Math.Clamp(_zoom, 0.25, 16.0);
-        }
-
-        PreviewStage.LayoutTransform = new ScaleTransform(_zoom, _zoom);
-        TxtZoom.Text = _isFit
-            ? $"適應 ({Math.Round(_zoom * 100)}%)"
-            : $"{Math.Round(_zoom * 100)}%";
-
-        double stroke = GetOverlayStroke();
-        UpdateShapeStroke(GridOverlay, stroke);
-        UpdateBorderStroke(RulesOverlay, stroke);
-        UpdateBorderStroke(SelectionOverlay, stroke);
-    }
-
-    private double GetOverlayStroke() => Math.Clamp(1.0 / Math.Max(0.1, _zoom), 0.15, 2.0);
+    private double GetOverlayStroke() => Math.Clamp(1.0 / Math.Max(0.1, PreviewViewport.Zoom), 0.15, 2.0);
 
     private static void UpdateShapeStroke(Canvas overlay, double stroke)
     {
@@ -433,17 +264,6 @@ public partial class SpriteBgRemoverView : UserControl
             if (child is Border border)
                 border.BorderThickness = thickness;
         }
-    }
-
-    private static bool IsInsideScrollBar(DependencyObject? dep)
-    {
-        while (dep is not null)
-        {
-            if (dep is ScrollBar)
-                return true;
-            dep = VisualTreeHelper.GetParent(dep);
-        }
-        return false;
     }
 
     #endregion
@@ -588,13 +408,13 @@ public partial class SpriteBgRemoverView : UserControl
         try
         {
             ChkRemovePureBlack.IsChecked = p.RemovePureBlack;
-            TxtOuterTol.Text = p.OuterBgTolerance.ToString();
+            NumOuterTol.Value = p.OuterBgTolerance;
             ChkDecontaminateEdge.IsChecked = p.DecontaminateEdge;
-            TxtStrength.Text = p.DecontaminateStrength.ToString();
-            TxtColorTol.Text = p.ColorMatchTolerance.ToString();
-            TxtEdgePasses.Text = p.EdgePasses.ToString();
+            NumStrength.Value = p.DecontaminateStrength;
+            NumColorTol.Value = p.ColorMatchTolerance;
+            NumEdgePasses.Value = p.EdgePasses;
             ChkDiagonalEdges.IsChecked = p.IncludeDiagonalEdges;
-            TxtAlphaCut.Text = p.AlphaCutThreshold.ToString();
+            NumAlphaCut.Value = p.AlphaCutThreshold;
         }
         finally
         {
@@ -684,16 +504,16 @@ public partial class SpriteBgRemoverView : UserControl
             LoadImageFile(path);
     }
 
-    private void UserControl_DragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-    }
+    private void UserControl_DragOver(object sender, DragEventArgs e) =>
+        FileDropHelper.HandleDragOver(e, allowFiles: true, allowDirectories: false, ".png", ".bmp");
 
     private void UserControl_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-            LoadImageFile(files[0]);
+        if (FileDropHelper.TryGetDroppedFile(e, out string filePath, ".png", ".bmp"))
+        {
+            e.Handled = true;
+            LoadImageFile(filePath);
+        }
     }
 
     private void LoadImageFile(string path)
@@ -704,7 +524,13 @@ public partial class SpriteBgRemoverView : UserControl
             return;
         }
 
-        _debounceTimer.Stop();
+        if (!string.Equals(PreviewViewport.Tag as string, path, StringComparison.OrdinalIgnoreCase))
+        {
+            PreviewViewport.Tag = path;
+            PreviewViewport.IsFitToView = true;
+        }
+
+        _debounce.Cancel();
         _isLoadingControls = true;
         try
         {
@@ -721,9 +547,9 @@ public partial class SpriteBgRemoverView : UserControl
     private void UpdateDecontaminateControlsEnabled()
     {
         bool deconEnabled = ChkDecontaminateEdge.IsChecked == true;
-        TxtStrength.IsEnabled = deconEnabled;
-        TxtColorTol.IsEnabled = deconEnabled;
-        TxtEdgePasses.IsEnabled = deconEnabled;
+        NumStrength.IsEnabled = deconEnabled;
+        NumColorTol.IsEnabled = deconEnabled;
+        NumEdgePasses.IsEnabled = deconEnabled;
         ChkDiagonalEdges.IsEnabled = deconEnabled;
     }
 
@@ -795,6 +621,12 @@ public partial class SpriteBgRemoverView : UserControl
             return;
         }
 
+        if (!string.Equals(PreviewViewport.Tag as string, path, StringComparison.OrdinalIgnoreCase))
+        {
+            PreviewViewport.Tag = path;
+            PreviewViewport.IsFitToView = true;
+        }
+
         var result = SpriteBgRemoverService.Process(path, opt);
         _lastResult = result;
         SetStatus(result.IsValid, result.Message);
@@ -815,31 +647,25 @@ public partial class SpriteBgRemoverView : UserControl
 
     private void ShowResultPreview(BgRemovalResult result)
     {
-        var bmp = new BitmapImage();
-        using (var ms = new MemoryStream(result.PreviewPngBytes!))
+        var bmp = ImageLoadHelper.LoadFromBytes(result.PreviewPngBytes!);
+        if (bmp is null)
         {
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.StreamSource = ms;
-            bmp.EndInit();
+            ClearPreview();
+            return;
         }
-        bmp.Freeze();
 
         bool sizeChanged = _imgWidth != result.ImgWidth || _imgHeight != result.ImgHeight;
         _imgWidth = result.ImgWidth;
         _imgHeight = result.ImgHeight;
 
-        PreviewImage.Source = bmp;
-        PreviewStage.Width = _imgWidth;
-        PreviewStage.Height = _imgHeight;
-        GridOverlay.Width = _imgWidth;
-        GridOverlay.Height = _imgHeight;
-        RulesOverlay.Width = _imgWidth;
-        RulesOverlay.Height = _imgHeight;
-        SelectionOverlay.Width = _imgWidth;
-        SelectionOverlay.Height = _imgHeight;
+        PreviewViewport.Source = bmp;
+        _gridOverlay.Width = _imgWidth;
+        _gridOverlay.Height = _imgHeight;
+        _rulesOverlay.Width = _imgWidth;
+        _rulesOverlay.Height = _imgHeight;
+        _selectionOverlay.Width = _imgWidth;
+        _selectionOverlay.Height = _imgHeight;
 
-        TxtEmptyHint.Visibility = Visibility.Collapsed;
         TxtImgInfo.Text = $"{_imgWidth}×{_imgHeight} px";
 
         if (sizeChanged && (_draftRects.Count > 0 || _ruleItems.Count > 0))
@@ -857,12 +683,11 @@ public partial class SpriteBgRemoverView : UserControl
         RefreshGridOverlay();
         RefreshRulesOverlay();
         RefreshSelectionOverlay(includeLiveDrag: false);
-        ApplyZoom();
     }
 
     private void RefreshGridOverlay()
     {
-        GridOverlay.Children.Clear();
+        _gridOverlay.Children.Clear();
         if (ChkShowGrid.IsChecked != true || _lastResult is not { IsValid: true } res || _lastOptions is not { } opt)
             return;
 
@@ -877,7 +702,7 @@ public partial class SpriteBgRemoverView : UserControl
         for (int c = 0; c <= res.Columns; c++)
         {
             double x = c * res.UsedCellWidth;
-            GridOverlay.Children.Add(new System.Windows.Shapes.Line
+            _gridOverlay.Children.Add(new System.Windows.Shapes.Line
             {
                 X1 = x, Y1 = 0,
                 X2 = x, Y2 = totalH,
@@ -889,7 +714,7 @@ public partial class SpriteBgRemoverView : UserControl
         for (int r = 0; r <= res.Rows; r++)
         {
             double y = r * res.UsedCellHeight;
-            GridOverlay.Children.Add(new System.Windows.Shapes.Line
+            _gridOverlay.Children.Add(new System.Windows.Shapes.Line
             {
                 X1 = 0, Y1 = y,
                 X2 = totalW, Y2 = y,
@@ -901,7 +726,7 @@ public partial class SpriteBgRemoverView : UserControl
 
     private void RefreshRulesOverlay()
     {
-        RulesOverlay.Children.Clear();
+        _rulesOverlay.Children.Clear();
         if (_imgWidth <= 0 || _imgHeight <= 0) return;
 
         double stroke = GetOverlayStroke();
@@ -930,14 +755,14 @@ public partial class SpriteBgRemoverView : UserControl
                 };
                 Canvas.SetLeft(box, rect.X);
                 Canvas.SetTop(box, rect.Y);
-                RulesOverlay.Children.Add(box);
+                _rulesOverlay.Children.Add(box);
             }
         }
     }
 
     private void RefreshSelectionOverlay(bool includeLiveDrag)
     {
-        SelectionOverlay.Children.Clear();
+        _selectionOverlay.Children.Clear();
         if (_imgWidth <= 0 || _imgHeight <= 0) return;
 
         double stroke = GetOverlayStroke();
@@ -958,7 +783,7 @@ public partial class SpriteBgRemoverView : UserControl
                 };
                 Canvas.SetLeft(box, rect.X);
                 Canvas.SetTop(box, rect.Y);
-                SelectionOverlay.Children.Add(box);
+                _selectionOverlay.Children.Add(box);
             }
         }
 
@@ -977,7 +802,7 @@ public partial class SpriteBgRemoverView : UserControl
                 };
                 Canvas.SetLeft(liveBox, live.X);
                 Canvas.SetTop(liveBox, live.Y);
-                SelectionOverlay.Children.Add(liveBox);
+                _selectionOverlay.Children.Add(liveBox);
             }
         }
     }
@@ -1013,11 +838,17 @@ public partial class SpriteBgRemoverView : UserControl
     private bool TryReadCurrentParams(out BgRemovalParams p, out string error)
     {
         p = null!;
-        if (!int.TryParse(TxtOuterTol.Text, out int outerTol) || outerTol < 0 || outerTol > 30 ||
-            !int.TryParse(TxtStrength.Text, out int strength) || strength < 0 || strength > 100 ||
-            !int.TryParse(TxtColorTol.Text, out int colorTol) || colorTol < 0 || colorTol > 120 ||
-            !int.TryParse(TxtEdgePasses.Text, out int passes) || passes < 1 || passes > 4 ||
-            !int.TryParse(TxtAlphaCut.Text, out int alphaCut) || alphaCut < 0 || alphaCut > 64)
+        int outerTol = NumOuterTol.Value;
+        int strength = NumStrength.Value;
+        int colorTol = NumColorTol.Value;
+        int passes = NumEdgePasses.Value;
+        int alphaCut = NumAlphaCut.Value;
+
+        if (outerTol < 0 || outerTol > 30 ||
+            strength < 0 || strength > 100 ||
+            colorTol < 0 || colorTol > 120 ||
+            passes < 1 || passes > 4 ||
+            alphaCut < 0 || alphaCut > 64)
         {
             error = "請輸入有效的參數範圍：外容差 0～30、強度 0～100、色線容許 0～120、層數 1～4、殘影裁切 0～64。";
             return false;
@@ -1038,32 +869,21 @@ public partial class SpriteBgRemoverView : UserControl
 
     private void ClearPreview()
     {
-        PreviewImage.Source = null;
+        PreviewViewport.Source = null;
         _imgWidth = 0;
         _imgHeight = 0;
-        PreviewStage.Width = double.NaN;
-        PreviewStage.Height = double.NaN;
-        PreviewStage.LayoutTransform = Transform.Identity;
-        GridOverlay.Children.Clear();
-        RulesOverlay.Children.Clear();
-        SelectionOverlay.Children.Clear();
-        TxtEmptyHint.Visibility = Visibility.Visible;
+        _gridOverlay.Children.Clear();
+        _rulesOverlay.Children.Clear();
+        _selectionOverlay.Children.Clear();
         TxtImgInfo.Text = string.Empty;
-        TxtZoom.Text = "—";
     }
 
-    private void SetStatus(bool isOk, string message)
-    {
-        StatusBanner.Background = isOk
-            ? new SolidColorBrush(Color.FromRgb(27, 58, 36))
-            : new SolidColorBrush(Color.FromRgb(62, 26, 30));
-
-        TxtStatus.Foreground = isOk
-            ? new SolidColorBrush(Color.FromRgb(129, 199, 132))
-            : new SolidColorBrush(Color.FromRgb(255, 138, 128));
-
-        TxtStatus.Text = message;
-    }
+    private void SetStatus(bool isOk, string message) =>
+        StatusBannerHelper.SetStatus(
+            StatusBanner,
+            TxtStatus,
+            isOk ? StatusLevel.Success : StatusLevel.Error,
+            message);
 
     private void BtnExportPng_Click(object sender, RoutedEventArgs e)
     {
@@ -1085,8 +905,27 @@ public partial class SpriteBgRemoverView : UserControl
 
         if (dialog.ShowDialog() == true)
         {
-            File.WriteAllBytes(dialog.FileName, _lastOutputPngBytes);
-            SetStatus(true, $"已匯出去背 PNG：{dialog.FileName}");
+            try
+            {
+                File.WriteAllBytes(dialog.FileName, _lastOutputPngBytes);
+                _lastSavedPngPath = dialog.FileName;
+                BtnOpenOutputFolder.IsEnabled = true;
+                SaveFeedbackHelper.ShowSavedFeedback(BtnExportPng);
+                SetStatus(true, $"已匯出去背 PNG：{dialog.FileName}");
+            }
+            catch (Exception ex)
+            {
+                SetStatus(false, $"匯出失敗：{ex.Message}");
+            }
+        }
+    }
+
+    private void BtnOpenOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastSavedPngPath) ||
+            !SaveFeedbackHelper.OpenOutputLocation(_lastSavedPngPath, selectFile: true))
+        {
+            SetStatus(false, "找不到最近一次匯出的檔案位置。");
         }
     }
 

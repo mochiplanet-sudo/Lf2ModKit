@@ -8,25 +8,19 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
-using Microsoft.Win32;
+using Lf2ModKit.App.Common;
+using Lf2ModKit.App.Controls;
 using Lf2ModKit.Core.FrameInspector;
+using Microsoft.Win32;
 using Path = System.IO.Path;
 
 namespace Lf2ModKit.App.Modules.FrameInspector;
 
 public partial class FrameInspectorView : UserControl
 {
-    private const double MinZoom = 0.1;
-    private const double MaxZoom = 16.0;
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
-
-    private static readonly Brush SuccessBg = CreateFrozenBrush(0x1B, 0x3A, 0x24);
-    private static readonly Brush SuccessFg = CreateFrozenBrush(0x81, 0xC7, 0x84);
-    private static readonly Brush ErrorBg = CreateFrozenBrush(0x3E, 0x1A, 0x1E);
-    private static readonly Brush ErrorFg = CreateFrozenBrush(0xFF, 0x8A, 0x80);
 
     private static readonly Brush ActiveBtnBg = CreateFrozenBrush(0x3A, 0x3A, 0x46);
     private static readonly Brush ActiveBtnBorder = CreateFrozenBrush(0x56, 0x9C, 0xD6);
@@ -79,12 +73,7 @@ public partial class FrameInspectorView : UserControl
         public required TextBox TxtJumpId { get; init; }
         public required Button BtnPlay { get; init; }
         public required ListBox ListFrames { get; init; }
-        public required Border Viewport { get; init; }
-        public required Grid CanvasHost { get; init; }
-        public required ScaleTransform ScaleTransform { get; init; }
-        public required TranslateTransform PanTransform { get; init; }
-        public required TextBlock TxtZoom { get; init; }
-        public required Image ImgSprite { get; init; }
+        public required ZoomPanViewport Viewport { get; init; }
         public required Canvas Overlay { get; init; }
         public required TextBlock TxtInfo { get; init; }
 
@@ -99,9 +88,6 @@ public partial class FrameInspectorView : UserControl
         public int CurrentHostW { get; set; } = 90;
         public int CurrentHostH { get; set; } = 90;
         public double CurrentDrawScale { get; set; } = 1.0;
-
-        public bool IsPanning { get; set; }
-        public Point LastMousePos { get; set; }
 
         public DispatcherTimer? PlayTimer { get; set; }
         public int PlayTickCountdown { get; set; }
@@ -123,6 +109,7 @@ public partial class FrameInspectorView : UserControl
     private bool _isInitialized;
     private bool _suppressEditorList;
     private bool _suppressEditorFields;
+    private string? _lastSavedTxtPath;
 
     private CanvasToolMode _toolMode = CanvasToolMode.SelectAndEdit;
     private DragOperation _dragOp = DragOperation.None;
@@ -144,6 +131,11 @@ public partial class FrameInspectorView : UserControl
     {
         InitializeComponent();
 
+        var overlayA = new Canvas { IsHitTestVisible = false };
+        var overlayB = new Canvas { IsHitTestVisible = false };
+        ViewportA.OverlayContent = overlayA;
+        ViewportB.OverlayContent = overlayB;
+
         _slotA = new SlotContext
         {
             SlotTag = "A",
@@ -152,12 +144,7 @@ public partial class FrameInspectorView : UserControl
             BtnPlay = BtnPlayA,
             ListFrames = ListFramesA,
             Viewport = ViewportA,
-            CanvasHost = CanvasHostA,
-            ScaleTransform = ScaleA,
-            PanTransform = PanA,
-            TxtZoom = TxtZoomA,
-            ImgSprite = ImgSpriteA,
-            Overlay = OverlayA,
+            Overlay = overlayA,
             TxtInfo = TxtInfoA
         };
 
@@ -169,12 +156,7 @@ public partial class FrameInspectorView : UserControl
             BtnPlay = BtnPlayB,
             ListFrames = ListFramesB,
             Viewport = ViewportB,
-            CanvasHost = CanvasHostB,
-            ScaleTransform = ScaleB,
-            PanTransform = PanB,
-            TxtZoom = TxtZoomB,
-            ImgSprite = ImgSpriteB,
-            Overlay = OverlayB,
+            Overlay = overlayB,
             TxtInfo = TxtInfoB
         };
 
@@ -211,7 +193,7 @@ public partial class FrameInspectorView : UserControl
         {
             _toolMode = CanvasToolMode.SelectAndEdit;
             UpdateToolModeVisuals();
-            _slotA.Viewport.Cursor = Cursors.Arrow;
+            _slotA.Viewport.SetViewportCursor(null);
             SetStatusSuccess("已退出編輯模式，可正常播放動畫與拖曳平移。");
         }
 
@@ -224,14 +206,14 @@ public partial class FrameInspectorView : UserControl
     {
         _toolMode = CanvasToolMode.SelectAndEdit;
         UpdateToolModeVisuals();
-        _slotA.Viewport.Cursor = Cursors.Arrow;
+        _slotA.Viewport.SetViewportCursor(null);
     }
 
     private void BtnModeDrawBdy_Click(object sender, RoutedEventArgs e)
     {
         _toolMode = CanvasToolMode.DrawNewBdy;
         UpdateToolModeVisuals();
-        _slotA.Viewport.Cursor = Cursors.Cross;
+        _slotA.Viewport.SetViewportCursor(Cursors.Cross);
         SetStatusSuccess("手拉新 bdy 模式：在預覽畫面上按住左鍵拖曳拉出矩形。");
     }
 
@@ -239,7 +221,7 @@ public partial class FrameInspectorView : UserControl
     {
         _toolMode = CanvasToolMode.DrawNewItr;
         UpdateToolModeVisuals();
-        _slotA.Viewport.Cursor = Cursors.Cross;
+        _slotA.Viewport.SetViewportCursor(Cursors.Cross);
         SetStatusSuccess("手拉新 itr 模式：在預覽畫面上按住左鍵拖曳拉出矩形。");
     }
 
@@ -314,30 +296,30 @@ public partial class FrameInspectorView : UserControl
         SetStatusSuccess("已清空圖檔快取並重新渲染目前影格。");
     }
 
-    private void Slot_PreviewDragOver(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop))
-        {
-            e.Effects = DragDropEffects.Copy;
-            e.Handled = true;
-        }
-    }
+    private void Slot_PreviewDragOver(object sender, DragEventArgs e) =>
+        FileDropHelper.HandleDragOver(e, allowFiles: true, allowDirectories: true);
 
     private void SlotA_PreviewDrop(object sender, DragEventArgs e) => HandleDrop(_slotA, e);
     private void SlotB_PreviewDrop(object sender, DragEventArgs e) => HandleDrop(_slotB, e);
 
     private void HandleDrop(SlotContext slot, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+        if (!FileDropHelper.TryGetDroppedPath(
+                e,
+                out string path,
+                out bool isDirectory,
+                allowFiles: true,
+                allowDirectories: true))
+        {
+            return;
+        }
 
         e.Handled = true;
-        string path = paths[0];
-        if (File.Exists(path))
+        if (!isDirectory)
         {
             LoadTxtIntoSlot(slot, path);
         }
-        else if (Directory.Exists(path))
+        else
         {
             slot.SpriteRootDir = path;
             _spriteService.ClearCache();
@@ -475,6 +457,11 @@ public partial class FrameInspectorView : UserControl
             if (slot == _slotA)
             {
                 RefreshEditTargetList();
+            }
+
+            if (!preserveViewState)
+            {
+                slot.Viewport.IsFitToView = true;
             }
 
             string? imgWarning = RenderCurrentFrame(slot);
@@ -719,129 +706,63 @@ public partial class FrameInspectorView : UserControl
         slot.PlayTickCountdown = GetCurrentWaitTicks(slot);
     }
 
-    // === 縮放、平移與 8 向拖曳／手拉新框 ===
+    // === 編輯互動：8 向拖曳／手拉新框（由 ZoomPanViewport 轉發舞台像素座標） ===
 
-    private void ViewportA_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotA, e);
-    private void ViewportB_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => HandleMouseWheel(_slotB, e);
-
-    private static void HandleMouseWheel(SlotContext slot, MouseWheelEventArgs e)
-    {
-        double oldScale = slot.ScaleTransform.ScaleX;
-        double factor = e.Delta > 0 ? 1.15 : (1.0 / 1.15);
-        double newScale = Math.Clamp(oldScale * factor, MinZoom, MaxZoom);
-
-        if (Math.Abs(newScale - oldScale) < 1e-6)
-        {
-            e.Handled = true;
-            return;
-        }
-
-        Point mousePos = e.GetPosition(slot.Viewport);
-        double dx = mousePos.X - (slot.Viewport.ActualWidth / 2.0);
-        double dy = mousePos.Y - (slot.Viewport.ActualHeight / 2.0);
-
-        double ratio = newScale / oldScale;
-        double newPanX = dx - (dx - slot.PanTransform.X) * ratio;
-        double newPanY = dy - (dy - slot.PanTransform.Y) * ratio;
-
-        ApplyViewTransform(slot, newScale, newPanX, newPanY);
-        e.Handled = true;
-    }
-
-    private void ViewportA_MouseDown(object sender, MouseButtonEventArgs e)
+    private void ViewportA_StageLeftButtonDown(object? sender, ViewportMouseEventArgs e)
     {
         if (ChkEditMode.IsChecked == true &&
             _slotA.Document != null &&
             _slotA.ListFrames.SelectedIndex >= 0 &&
-            TryBeginCanvasDrag(_slotA, e))
+            TryBeginCanvasDrag(_slotA, e.StagePosition))
         {
-            return;
+            e.Handled = true;
         }
-
-        HandlePanMouseDown(_slotA, e);
     }
 
-    private void ViewportB_MouseDown(object sender, MouseButtonEventArgs e) => HandlePanMouseDown(_slotB, e);
-
-    private static void HandlePanMouseDown(SlotContext slot, MouseButtonEventArgs e)
-    {
-        slot.IsPanning = true;
-        slot.LastMousePos = e.GetPosition(slot.Viewport);
-        slot.Viewport.Cursor = Cursors.Hand;
-        slot.Viewport.CaptureMouse();
-        e.Handled = true;
-    }
-
-    private void ViewportA_MouseMove(object sender, MouseEventArgs e)
+    private void ViewportA_StageMouseMove(object? sender, ViewportMouseEventArgs e)
     {
         if (_dragOp != DragOperation.None)
         {
-            ContinueCanvasDrag(_slotA, e);
-            return;
-        }
-
-        if (_slotA.IsPanning)
-        {
-            HandlePanMouseMove(_slotA, e);
+            ContinueCanvasDrag(_slotA, e.StagePosition);
             return;
         }
 
         if (ChkEditMode.IsChecked == true && _slotA.Document != null && _slotA.ListFrames.SelectedIndex >= 0)
         {
-            UpdateHoverCursor(_slotA, e);
+            UpdateHoverCursor(_slotA, e.StagePosition);
         }
     }
 
-    private void ViewportB_MouseMove(object sender, MouseEventArgs e) => HandlePanMouseMove(_slotB, e);
-
-    private static void HandlePanMouseMove(SlotContext slot, MouseEventArgs e)
-    {
-        if (!slot.IsPanning) return;
-        Point cur = e.GetPosition(slot.Viewport);
-        Vector delta = cur - slot.LastMousePos;
-        slot.LastMousePos = cur;
-
-        slot.PanTransform.X += delta.X;
-        slot.PanTransform.Y += delta.Y;
-    }
-
-    private void ViewportA_MouseUp(object sender, MouseButtonEventArgs e)
+    private void ViewportA_StageLeftButtonUp(object? sender, ViewportMouseEventArgs e)
     {
         if (_dragOp != DragOperation.None)
         {
             EndCanvasDrag(_slotA);
-            return;
+            e.Handled = true;
         }
-
-        HandlePanMouseUp(_slotA);
     }
 
-    private void ViewportB_MouseUp(object sender, MouseButtonEventArgs e) => HandlePanMouseUp(_slotB);
-
-    private static void HandlePanMouseUp(SlotContext slot)
+    private void ViewportA_StageMouseCaptureLost(object? sender, EventArgs e)
     {
-        if (!slot.IsPanning) return;
-        slot.IsPanning = false;
-        slot.Viewport.Cursor = Cursors.Arrow;
-        if (slot.Viewport.IsMouseCaptured)
+        if (_dragOp != DragOperation.None)
         {
-            slot.Viewport.ReleaseMouseCapture();
+            EndCanvasDrag(_slotA);
         }
     }
 
-    private void UpdateHoverCursor(SlotContext slot, MouseEventArgs e)
+    private void UpdateHoverCursor(SlotContext slot, Point stagePos)
     {
         if (_toolMode != CanvasToolMode.SelectAndEdit)
         {
-            slot.Viewport.Cursor = Cursors.Cross;
+            slot.Viewport.SetViewportCursor(Cursors.Cross);
             return;
         }
 
-        var (op, _, _, _, _, _) = HitTestEditTarget(slot, e.GetPosition(slot.Overlay));
-        slot.Viewport.Cursor = GetCursorForOperation(op);
+        var (op, _, _, _, _, _) = HitTestEditTarget(slot, stagePos);
+        slot.Viewport.SetViewportCursor(GetCursorForOperation(op));
     }
 
-    private static Cursor GetCursorForOperation(DragOperation op) => op switch
+    private static Cursor? GetCursorForOperation(DragOperation op) => op switch
     {
         DragOperation.ResizeLeft or DragOperation.ResizeRight => Cursors.SizeWE,
         DragOperation.ResizeTop or DragOperation.ResizeBottom => Cursors.SizeNS,
@@ -849,7 +770,7 @@ public partial class FrameInspectorView : UserControl
         DragOperation.ResizeTopRight or DragOperation.ResizeBottomLeft => Cursors.SizeNESW,
         DragOperation.MoveCenter or DragOperation.MovePoint or DragOperation.MoveBox => Cursors.SizeAll,
         DragOperation.DrawNewBox => Cursors.Cross,
-        _ => Cursors.Arrow
+        _ => null
     };
 
     private (DragOperation Op, EditTargetItem? Target, int X, int Y, int W, int H) HitTestEditTarget(SlotContext slot, Point overlayPos)
@@ -859,7 +780,7 @@ public partial class FrameInspectorView : UserControl
 
         Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
         double scale = slot.CurrentDrawScale;
-        double totalZoom = Math.Max(0.1, scale * slot.ScaleTransform.ScaleX);
+        double totalZoom = Math.Max(0.1, scale * slot.Viewport.Zoom);
         double tol = 8.0 / totalZoom;
 
         double lx = overlayPos.X / scale;
@@ -951,11 +872,10 @@ public partial class FrameInspectorView : UserControl
         return DragOperation.None;
     }
 
-    private bool TryBeginCanvasDrag(SlotContext slot, MouseButtonEventArgs e)
+    private bool TryBeginCanvasDrag(SlotContext slot, Point overlayPos)
     {
         if (slot.Document == null || slot.ListFrames.SelectedIndex < 0) return false;
         double scale = slot.CurrentDrawScale;
-        Point overlayPos = e.GetPosition(slot.Overlay);
         double lx = overlayPos.X / scale;
         double ly = overlayPos.Y / scale;
 
@@ -966,10 +886,9 @@ public partial class FrameInspectorView : UserControl
             _drawStartY = (int)Math.Round(ly);
             _drawCurX = _drawStartX;
             _drawCurY = _drawStartY;
-            slot.Viewport.Cursor = Cursors.Cross;
-            slot.Viewport.CaptureMouse();
+            slot.Viewport.SetViewportCursor(Cursors.Cross);
+            slot.Viewport.CaptureViewportMouse();
             RedrawOverlayOnly(slot);
-            e.Handled = true;
             return true;
         }
 
@@ -988,19 +907,17 @@ public partial class FrameInspectorView : UserControl
         _pendingDraggedFrame = null;
 
         SelectEditTarget(hitTarget.Kind, hitTarget.Index);
-        slot.Viewport.Cursor = GetCursorForOperation(hitOp);
-        slot.Viewport.CaptureMouse();
-        e.Handled = true;
+        slot.Viewport.SetViewportCursor(GetCursorForOperation(hitOp));
+        slot.Viewport.CaptureViewportMouse();
         return true;
     }
 
-    private void ContinueCanvasDrag(SlotContext slot, MouseEventArgs e)
+    private void ContinueCanvasDrag(SlotContext slot, Point overlayPos)
     {
         if (_dragOp == DragOperation.None || slot.Document == null || slot.ListFrames.SelectedIndex < 0)
             return;
 
         double scale = slot.CurrentDrawScale;
-        Point overlayPos = e.GetPosition(slot.Overlay);
 
         if (_dragOp == DragOperation.DrawNewBox)
         {
@@ -1144,8 +1061,8 @@ public partial class FrameInspectorView : UserControl
         if (_dragOp == DragOperation.DrawNewBox && slot.Document != null && slot.ListFrames.SelectedIndex >= 0)
         {
             _dragOp = DragOperation.None;
-            slot.Viewport.Cursor = Cursors.Arrow;
-            if (slot.Viewport.IsMouseCaptured) slot.Viewport.ReleaseMouseCapture();
+            slot.Viewport.SetViewportCursor(null);
+            slot.Viewport.ReleaseViewportMouseCapture();
 
             int x = Math.Min(_drawStartX, _drawCurX);
             int y = Math.Min(_drawStartY, _drawCurY);
@@ -1187,11 +1104,8 @@ public partial class FrameInspectorView : UserControl
         _activeDragTarget = null;
         _dragSnapshotPushed = false;
         _pendingDraggedFrame = null;
-        slot.Viewport.Cursor = Cursors.Arrow;
-        if (slot.Viewport.IsMouseCaptured)
-        {
-            slot.Viewport.ReleaseMouseCapture();
-        }
+        slot.Viewport.SetViewportCursor(null);
+        slot.Viewport.ReleaseViewportMouseCapture();
 
         if (prevOp != DragOperation.None && pending != null && target != null)
         {
@@ -1673,7 +1587,10 @@ public partial class FrameInspectorView : UserControl
         {
             File.WriteAllText(_slotA.LoadedTxtPath, _slotA.CurrentRawText, Utf8NoBom);
             _slotA.IsDirty = false;
+            _lastSavedTxtPath = _slotA.LoadedTxtPath;
+            BtnOpenOutputFolder.IsEnabled = true;
             UpdateSlotFilePathDisplay(_slotA);
+            SaveFeedbackHelper.ShowSavedFeedback(BtnSaveTxt);
             SetStatusSuccess($"已儲存變更至：{_slotA.LoadedTxtPath}");
         }
         catch (Exception ex)
@@ -1705,7 +1622,10 @@ public partial class FrameInspectorView : UserControl
                 File.WriteAllText(dlg.FileName, _slotA.CurrentRawText, Utf8NoBom);
                 _slotA.LoadedTxtPath = dlg.FileName;
                 _slotA.IsDirty = false;
+                _lastSavedTxtPath = dlg.FileName;
+                BtnOpenOutputFolder.IsEnabled = true;
                 UpdateSlotFilePathDisplay(_slotA);
+                SaveFeedbackHelper.ShowSavedFeedback(BtnSaveAsTxt);
                 SetStatusSuccess($"已另存至：{dlg.FileName}");
             }
             catch (Exception ex)
@@ -1715,43 +1635,31 @@ public partial class FrameInspectorView : UserControl
         }
     }
 
+    private void BtnOpenOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastSavedTxtPath) ||
+            !SaveFeedbackHelper.OpenOutputLocation(_lastSavedTxtPath, selectFile: true))
+        {
+            SetStatusError("找不到最近一次儲存的檔案位置。");
+        }
+    }
+
     private static bool TryParseInt(string raw, out int val) =>
         int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out val);
 
     // === 視角按鈕 ===
 
-    private void BtnZoomOutA_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotA, 1.0 / 1.25);
-    private void BtnZoomInA_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotA, 1.25);
-    private void BtnFitCellA_Click(object sender, RoutedEventArgs e) => FitView(_slotA, includeOverlayBounds: false);
     private void BtnFitAllA_Click(object sender, RoutedEventArgs e) => FitView(_slotA, includeOverlayBounds: true);
-    private void BtnResetZoomA_Click(object sender, RoutedEventArgs e) => ApplyViewTransform(_slotA, 1.0, 0, 0);
-
-    private void BtnZoomOutB_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotB, 1.0 / 1.25);
-    private void BtnZoomInB_Click(object sender, RoutedEventArgs e) => StepZoomCentered(_slotB, 1.25);
-    private void BtnFitCellB_Click(object sender, RoutedEventArgs e) => FitView(_slotB, includeOverlayBounds: false);
     private void BtnFitAllB_Click(object sender, RoutedEventArgs e) => FitView(_slotB, includeOverlayBounds: true);
-    private void BtnResetZoomB_Click(object sender, RoutedEventArgs e) => ApplyViewTransform(_slotB, 1.0, 0, 0);
-
-    private static void StepZoomCentered(SlotContext slot, double factor)
-    {
-        double oldScale = slot.ScaleTransform.ScaleX;
-        double newScale = Math.Clamp(oldScale * factor, MinZoom, MaxZoom);
-        double ratio = newScale / oldScale;
-        ApplyViewTransform(slot, newScale, slot.PanTransform.X * ratio, slot.PanTransform.Y * ratio);
-    }
 
     private void FitView(SlotContext slot, bool includeOverlayBounds)
     {
-        if (slot.Viewport.ActualWidth <= 10 || slot.Viewport.ActualHeight <= 10)
+        if (!includeOverlayBounds)
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ApplyFitViewNow(slot, includeOverlayBounds));
+            slot.Viewport.FitToView(padding: 28.0);
             return;
         }
-        ApplyFitViewNow(slot, includeOverlayBounds);
-    }
 
-    private void ApplyFitViewNow(SlotContext slot, bool includeOverlayBounds)
-    {
         int hostW = Math.Max(1, slot.CurrentHostW);
         int hostH = Math.Max(1, slot.CurrentHostH);
         double drawScale = slot.CurrentDrawScale;
@@ -1761,7 +1669,7 @@ public partial class FrameInspectorView : UserControl
         double maxX = hostW;
         double maxY = hostH;
 
-        if (includeOverlayBounds && slot.Document != null && slot.ListFrames.SelectedIndex >= 0)
+        if (slot.Document != null && slot.ListFrames.SelectedIndex >= 0)
         {
             Lf2Frame frame = slot.Document.Frames[slot.ListFrames.SelectedIndex];
 
@@ -1812,29 +1720,7 @@ public partial class FrameInspectorView : UserControl
 
         double boxW = Math.Max(10.0, maxX - minX);
         double boxH = Math.Max(10.0, maxY - minY);
-        double availW = Math.Max(40.0, slot.Viewport.ActualWidth - 28.0);
-        double availH = Math.Max(40.0, slot.Viewport.ActualHeight - 28.0);
-
-        double newScale = Math.Clamp(Math.Min(availW / boxW, availH / boxH), MinZoom, 6.0);
-
-        double boxCenterX = (minX + maxX) / 2.0;
-        double boxCenterY = (minY + maxY) / 2.0;
-        double hostCenterX = hostW / 2.0;
-        double hostCenterY = hostH / 2.0;
-
-        double panX = -(boxCenterX - hostCenterX) * newScale;
-        double panY = -(boxCenterY - hostCenterY) * newScale;
-
-        ApplyViewTransform(slot, newScale, panX, panY);
-    }
-
-    private static void ApplyViewTransform(SlotContext slot, double scale, double panX, double panY)
-    {
-        slot.ScaleTransform.ScaleX = scale;
-        slot.ScaleTransform.ScaleY = scale;
-        slot.PanTransform.X = panX;
-        slot.PanTransform.Y = panY;
-        slot.TxtZoom.Text = $"{Math.Round(scale * 100)}%";
+        slot.Viewport.FitBounds(new Rect(minX, minY, boxW, boxH), padding: 28.0, maxAutoScale: 6.0);
     }
 
     // === 繪製影格與判定框 ===
@@ -1844,7 +1730,8 @@ public partial class FrameInspectorView : UserControl
         if (slot.Document == null || slot.ListFrames.SelectedIndex < 0)
         {
             slot.Overlay.Children.Clear();
-            slot.ImgSprite.Source = null;
+            slot.Viewport.Source = null;
+            slot.Viewport.SetStageSize(0, 0);
             return null;
         }
 
@@ -1867,7 +1754,7 @@ public partial class FrameInspectorView : UserControl
             hostW = crop.PixelWidth;
             hostH = crop.PixelHeight;
             drawScale = crop.Scale;
-            slot.ImgSprite.Source = LoadBitmapFromPngBytes(crop.PngBytes);
+            slot.Viewport.Source = ImageLoadHelper.LoadFromBytes(crop.PngBytes);
         }
         else
         {
@@ -1879,17 +1766,13 @@ public partial class FrameInspectorView : UserControl
             hostW = fallbackW * fallbackScale;
             hostH = fallbackH * fallbackScale;
             drawScale = fallbackScale;
-            slot.ImgSprite.Source = null;
+            slot.Viewport.Source = null;
+            slot.Viewport.SetStageSize(hostW, hostH);
         }
 
         slot.CurrentHostW = hostW;
         slot.CurrentHostH = hostH;
         slot.CurrentDrawScale = drawScale;
-
-        slot.CanvasHost.Width = hostW;
-        slot.CanvasHost.Height = hostH;
-        Canvas.SetLeft(slot.CanvasHost, -hostW / 2.0);
-        Canvas.SetTop(slot.CanvasHost, -hostH / 2.0);
         slot.Overlay.Width = hostW;
         slot.Overlay.Height = hostH;
 
@@ -2158,29 +2041,9 @@ public partial class FrameInspectorView : UserControl
         canvas.Children.Add(tb);
     }
 
-    private static BitmapImage LoadBitmapFromPngBytes(byte[] pngBytes)
-    {
-        using var ms = new MemoryStream(pngBytes);
-        var bmp = new BitmapImage();
-        bmp.BeginInit();
-        bmp.CacheOption = BitmapCacheOption.OnLoad;
-        bmp.StreamSource = ms;
-        bmp.EndInit();
-        bmp.Freeze();
-        return bmp;
-    }
+    private void SetStatusSuccess(string message) =>
+        StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, message);
 
-    private void SetStatusSuccess(string message)
-    {
-        StatusBanner.Background = SuccessBg;
-        TxtStatus.Foreground = SuccessFg;
-        TxtStatus.Text = message;
-    }
-
-    private void SetStatusError(string message)
-    {
-        StatusBanner.Background = ErrorBg;
-        TxtStatus.Foreground = ErrorFg;
-        TxtStatus.Text = message;
-    }
+    private void SetStatusError(string message) =>
+        StatusBannerHelper.SetError(StatusBanner, TxtStatus, message);
 }

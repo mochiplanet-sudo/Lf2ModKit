@@ -4,8 +4,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
+using Lf2ModKit.App.Common;
 using Lf2ModKit.Core.Lf2r;
 using Microsoft.Win32;
 
@@ -16,6 +15,7 @@ public partial class AtlasBuilderView : UserControl
     private readonly bool _isInitialized;
     private int _loadedImgWidth;
     private int _loadedImgHeight;
+    private string? _lastSavedJsonPath;
 
     public AtlasBuilderView()
     {
@@ -24,22 +24,14 @@ public partial class AtlasBuilderView : UserControl
         UpdatePreview();
     }
 
-    private void BtnColsMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtCols, -1, 1);
-    private void BtnColsPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtCols, 1, 1);
-    private void BtnRowsMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtRows, -1, 1);
-    private void BtnRowsPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtRows, 1, 1);
-
-    private static void StepIntTextBox(TextBox box, int delta, int min)
-    {
-        int current = int.TryParse(box.Text, out int val) ? val : min;
-        box.Text = Math.Max(min, current + delta).ToString();
-    }
-
     private void Input_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
         UpdatePreview();
     }
+
+    private void NumericInput_ValueChanged(object sender, RoutedPropertyChangedEventArgs<int> e) =>
+        Input_Changed(sender, e);
 
     private void BtnBrowse_Click(object sender, RoutedEventArgs e)
     {
@@ -58,16 +50,16 @@ public partial class AtlasBuilderView : UserControl
             LoadImageFile(TxtImagePath.Text.Trim());
     }
 
-    private void UserControl_DragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-    }
+    private void UserControl_DragOver(object sender, DragEventArgs e) =>
+        FileDropHelper.HandleDragOver(e, allowFiles: true, allowDirectories: false, ".png", ".bmp");
 
     private void UserControl_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-            LoadImageFile(files[0]);
+        if (FileDropHelper.TryGetDroppedFile(e, out string filePath, ".png", ".bmp"))
+        {
+            e.Handled = true;
+            LoadImageFile(filePath);
+        }
     }
 
     private void LoadImageFile(string path)
@@ -76,15 +68,12 @@ public partial class AtlasBuilderView : UserControl
 
         try
         {
-            var bmp = new BitmapImage();
-            using (var fs = File.OpenRead(path))
+            var bmp = ImageLoadHelper.LoadFromFile(path);
+            if (bmp is null)
             {
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.StreamSource = fs;
-                bmp.EndInit();
+                SetStatus(false, $"讀取圖片失敗：{path}");
+                return;
             }
-            bmp.Freeze();
 
             PreviewImage.Source = bmp;
             _loadedImgWidth = bmp.PixelWidth;
@@ -135,18 +124,20 @@ public partial class AtlasBuilderView : UserControl
     private bool TryReadOptions(out AtlasBuildOptions opt)
     {
         opt = null!;
+        int cols = NumCols.Value;
+        int rows = NumRows.Value;
+
         if (!int.TryParse(TxtStartIndex.Text, out int start) ||
             !int.TryParse(TxtCellW.Text, out int cw) || cw <= 0 ||
             !int.TryParse(TxtCellH.Text, out int ch) || ch <= 0 ||
-            !int.TryParse(TxtCols.Text, out int cols) || cols <= 0 ||
-            !int.TryParse(TxtRows.Text, out int rows) || rows <= 0)
+            cols <= 0 || rows <= 0)
         {
             return false;
         }
 
         string prefix = string.IsNullOrWhiteSpace(TxtDataPrefix.Text) ? "char-r" : TxtDataPrefix.Text.Trim();
         string path = TxtImagePath.Text.Trim();
-        string imgName = string.IsNullOrWhiteSpace(path) ? "sheet.png" : System.IO.Path.GetFileName(path);
+        string imgName = string.IsNullOrWhiteSpace(path) ? "sheet.png" : Path.GetFileName(path);
 
         opt = new AtlasBuildOptions(
             prefix,
@@ -205,29 +196,27 @@ public partial class AtlasBuilderView : UserControl
         }
     }
 
-    private void SetStatus(bool isOk, string message)
-    {
-        StatusBanner.Background = isOk
-            ? new SolidColorBrush(Color.FromRgb(27, 58, 36))
-            : new SolidColorBrush(Color.FromRgb(62, 26, 30));
-
-        TxtStatus.Foreground = isOk
-            ? new SolidColorBrush(Color.FromRgb(129, 199, 132))
-            : new SolidColorBrush(Color.FromRgb(255, 138, 128));
-
-        TxtStatus.Text = message;
-    }
+    private void SetStatus(bool isOk, string message) =>
+        StatusBannerHelper.SetStatus(
+            StatusBanner,
+            TxtStatus,
+            isOk ? StatusLevel.Success : StatusLevel.Error,
+            message);
 
     private void BtnCopyTxt_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrEmpty(TxtOutputLine.Text))
-            Clipboard.SetText(TxtOutputLine.Text);
+        if (string.IsNullOrEmpty(TxtOutputLine.Text)) return;
+
+        if (!ClipboardHelper.CopyWithFeedback(TxtOutputLine.Text, BtnCopyTxt))
+            SetStatus(false, "剪貼簿目前被其他程式佔用，請稍後再試。");
     }
 
     private void BtnCopyJson_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrEmpty(TxtOutputJson.Text))
-            Clipboard.SetText(TxtOutputJson.Text);
+        if (string.IsNullOrEmpty(TxtOutputJson.Text)) return;
+
+        if (!ClipboardHelper.CopyWithFeedback(TxtOutputJson.Text, BtnCopyJson))
+            SetStatus(false, "剪貼簿目前被其他程式佔用，請稍後再試。");
     }
 
     private void BtnSaveJson_Click(object sender, RoutedEventArgs e)
@@ -235,9 +224,9 @@ public partial class AtlasBuilderView : UserControl
         if (string.IsNullOrEmpty(TxtOutputJson.Text)) return;
 
         string srcPath = TxtImagePath.Text.Trim();
-        string defaultDir = File.Exists(srcPath) ? (System.IO.Path.GetDirectoryName(srcPath) ?? "") : "";
+        string defaultDir = File.Exists(srcPath) ? (Path.GetDirectoryName(srcPath) ?? "") : "";
         string defaultName = File.Exists(srcPath)
-            ? System.IO.Path.GetFileNameWithoutExtension(srcPath) + ".json"
+            ? Path.GetFileNameWithoutExtension(srcPath) + ".json"
             : "atlas.json";
 
         var dialog = new SaveFileDialog
@@ -249,8 +238,27 @@ public partial class AtlasBuilderView : UserControl
 
         if (dialog.ShowDialog() == true)
         {
-            File.WriteAllText(dialog.FileName, TxtOutputJson.Text, new UTF8Encoding(false));
-            SetStatus(true, $"已儲存：{dialog.FileName}");
+            try
+            {
+                File.WriteAllText(dialog.FileName, TxtOutputJson.Text, new UTF8Encoding(false));
+                _lastSavedJsonPath = dialog.FileName;
+                BtnOpenOutputFolder.IsEnabled = true;
+                SaveFeedbackHelper.ShowSavedFeedback(BtnSaveJson);
+                SetStatus(true, $"已儲存：{dialog.FileName}");
+            }
+            catch (Exception ex)
+            {
+                SetStatus(false, $"儲存失敗：{ex.Message}");
+            }
+        }
+    }
+
+    private void BtnOpenOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastSavedJsonPath) ||
+            !SaveFeedbackHelper.OpenOutputLocation(_lastSavedJsonPath, selectFile: true))
+        {
+            SetStatus(false, "找不到最近一次儲存的檔案位置。");
         }
     }
 }

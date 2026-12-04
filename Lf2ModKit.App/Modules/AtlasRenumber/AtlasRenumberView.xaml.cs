@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using Lf2ModKit.App.Common;
 using Lf2ModKit.Core.Lf2r;
 using Microsoft.Win32;
 
@@ -14,6 +14,7 @@ public partial class AtlasRenumberView : UserControl
     private readonly bool _isInitialized;
     private bool _isPopulating;
     private string? _loadedJsonPath;
+    private string? _lastSavedJsonPath;
     private ParsedAtlasInfo? _parsed;
 
     public AtlasRenumberView()
@@ -33,16 +34,16 @@ public partial class AtlasRenumberView : UserControl
             LoadJsonFile(dialog.FileName);
     }
 
-    private void UserControl_DragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-    }
+    private void UserControl_DragOver(object sender, DragEventArgs e) =>
+        FileDropHelper.HandleDragOver(e, allowFiles: true, allowDirectories: false, ".json");
 
     private void UserControl_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-            LoadJsonFile(files[0]);
+        if (FileDropHelper.TryGetDroppedFile(e, out string filePath, ".json"))
+        {
+            e.Handled = true;
+            LoadJsonFile(filePath);
+        }
     }
 
     private void LoadJsonFile(string path)
@@ -68,6 +69,7 @@ public partial class AtlasRenumberView : UserControl
         _parsed = AtlasRenumberService.Parse(TxtSourceJson.Text);
         if (!_parsed.IsValid)
         {
+            NumKeepCount.Maximum = int.MaxValue;
             TxtOutputJson.Text = string.Empty;
             TxtOutputLine.Text = string.Empty;
             SetStatus(false, _parsed.Message);
@@ -82,9 +84,10 @@ public partial class AtlasRenumberView : UserControl
             TxtStartIndex.Text = _parsed.StartIndex.ToString();
             TxtCellW.Text = _parsed.CellWidth.ToString();
             TxtCellH.Text = _parsed.CellHeight.ToString();
-            TxtCols.Text = _parsed.Columns.ToString();
-            TxtRows.Text = _parsed.Rows.ToString();
-            TxtKeepCount.Text = _parsed.Frames.Count.ToString();
+            NumCols.Value = Math.Max(1, _parsed.Columns);
+            NumRows.Value = Math.Max(1, _parsed.Rows);
+            NumKeepCount.Maximum = Math.Max(1, _parsed.Frames.Count);
+            NumKeepCount.Value = Math.Max(1, _parsed.Frames.Count);
         }
         finally
         {
@@ -99,6 +102,9 @@ public partial class AtlasRenumberView : UserControl
         if (!_isInitialized || _isPopulating) return;
         UpdateOutput();
     }
+
+    private void NumericOption_ValueChanged(object sender, RoutedPropertyChangedEventArgs<int> e) =>
+        Option_Changed(sender, e);
 
     private void Mode_Changed(object sender, RoutedEventArgs e)
     {
@@ -130,10 +136,12 @@ public partial class AtlasRenumberView : UserControl
 
         if (RadRegrid.IsChecked == true)
         {
+            int cols = NumCols.Value;
+            int rows = NumRows.Value;
+
             if (!int.TryParse(TxtCellW.Text, out int cw) || cw <= 0 ||
                 !int.TryParse(TxtCellH.Text, out int ch) || ch <= 0 ||
-                !int.TryParse(TxtCols.Text, out int cols) || cols <= 0 ||
-                !int.TryParse(TxtRows.Text, out int rows) || rows <= 0)
+                cols <= 0 || rows <= 0)
             {
                 SetStatus(false, "單格寬高與行列數必須為大於 0 的整數。");
                 return;
@@ -157,7 +165,8 @@ public partial class AtlasRenumberView : UserControl
         }
         else
         {
-            if (!int.TryParse(TxtKeepCount.Text, out int keepCount) || keepCount <= 0)
+            int keepCount = NumKeepCount.Value;
+            if (keepCount <= 0)
             {
                 SetStatus(false, "保留格數必須大於 0。");
                 return;
@@ -189,14 +198,18 @@ public partial class AtlasRenumberView : UserControl
 
     private void BtnCopyTxt_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrEmpty(TxtOutputLine.Text))
-            Clipboard.SetText(TxtOutputLine.Text);
+        if (string.IsNullOrEmpty(TxtOutputLine.Text)) return;
+
+        if (!ClipboardHelper.CopyWithFeedback(TxtOutputLine.Text, BtnCopyTxt))
+            SetStatus(false, "剪貼簿目前被其他程式佔用，請稍後再試。");
     }
 
     private void BtnCopyJson_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrEmpty(TxtOutputJson.Text))
-            Clipboard.SetText(TxtOutputJson.Text);
+        if (string.IsNullOrEmpty(TxtOutputJson.Text)) return;
+
+        if (!ClipboardHelper.CopyWithFeedback(TxtOutputJson.Text, BtnCopyJson))
+            SetStatus(false, "剪貼簿目前被其他程式佔用，請稍後再試。");
     }
 
     private void BtnOverwriteJson_Click(object sender, RoutedEventArgs e)
@@ -209,8 +222,18 @@ public partial class AtlasRenumberView : UserControl
             return;
         }
 
-        File.WriteAllText(_loadedJsonPath, TxtOutputJson.Text, new UTF8Encoding(false));
-        SetStatus(true, $"已覆寫儲存：{_loadedJsonPath}");
+        try
+        {
+            File.WriteAllText(_loadedJsonPath, TxtOutputJson.Text, new UTF8Encoding(false));
+            _lastSavedJsonPath = _loadedJsonPath;
+            BtnOpenOutputFolder.IsEnabled = true;
+            SaveFeedbackHelper.ShowSavedFeedback(BtnOverwriteJson);
+            SetStatus(true, $"已覆寫儲存：{_loadedJsonPath}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus(false, $"覆寫儲存失敗：{ex.Message}");
+        }
     }
 
     private void BtnSaveJson_Click(object sender, RoutedEventArgs e)
@@ -234,41 +257,36 @@ public partial class AtlasRenumberView : UserControl
 
         if (dialog.ShowDialog() == true)
         {
-            File.WriteAllText(dialog.FileName, TxtOutputJson.Text, new UTF8Encoding(false));
-            _loadedJsonPath = dialog.FileName;
-            TxtFilePath.Text = dialog.FileName;
-            SetStatus(true, $"已另存：{dialog.FileName}");
+            try
+            {
+                File.WriteAllText(dialog.FileName, TxtOutputJson.Text, new UTF8Encoding(false));
+                _loadedJsonPath = dialog.FileName;
+                _lastSavedJsonPath = dialog.FileName;
+                TxtFilePath.Text = dialog.FileName;
+                BtnOpenOutputFolder.IsEnabled = true;
+                SaveFeedbackHelper.ShowSavedFeedback(BtnSaveJson);
+                SetStatus(true, $"已另存：{dialog.FileName}");
+            }
+            catch (Exception ex)
+            {
+                SetStatus(false, $"另存失敗：{ex.Message}");
+            }
         }
     }
 
-    private void BtnColsMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtCols, -1, 1);
-    private void BtnColsPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtCols, 1, 1);
-    private void BtnRowsMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtRows, -1, 1);
-    private void BtnRowsPlus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtRows, 1, 1);
-    private void BtnKeepMinus_Click(object sender, RoutedEventArgs e) => StepIntTextBox(TxtKeepCount, -1, 1);
-    private void BtnKeepPlus_Click(object sender, RoutedEventArgs e)
+    private void BtnOpenOutputFolder_Click(object sender, RoutedEventArgs e)
     {
-        int max = _parsed is { IsValid: true } ? _parsed.Frames.Count : int.MaxValue;
-        int current = int.TryParse(TxtKeepCount.Text, out int val) ? val : 1;
-        TxtKeepCount.Text = Math.Min(max, Math.Max(1, current + 1)).ToString();
+        if (string.IsNullOrWhiteSpace(_lastSavedJsonPath) ||
+            !SaveFeedbackHelper.OpenOutputLocation(_lastSavedJsonPath, selectFile: true))
+        {
+            SetStatus(false, "找不到最近一次儲存的檔案位置。");
+        }
     }
 
-    private static void StepIntTextBox(TextBox box, int delta, int min)
-    {
-        int current = int.TryParse(box.Text, out int val) ? val : min;
-        box.Text = Math.Max(min, current + delta).ToString();
-    }
-
-    private void SetStatus(bool isOk, string message)
-    {
-        StatusBanner.Background = isOk
-            ? new SolidColorBrush(Color.FromRgb(27, 58, 36))
-            : new SolidColorBrush(Color.FromRgb(62, 26, 30));
-
-        TxtStatus.Foreground = isOk
-            ? new SolidColorBrush(Color.FromRgb(129, 199, 132))
-            : new SolidColorBrush(Color.FromRgb(255, 138, 128));
-
-        TxtStatus.Text = message;
-    }
+    private void SetStatus(bool isOk, string message) =>
+        StatusBannerHelper.SetStatus(
+            StatusBanner,
+            TxtStatus,
+            isOk ? StatusLevel.Success : StatusLevel.Error,
+            message);
 }
