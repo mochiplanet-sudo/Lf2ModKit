@@ -1,0 +1,323 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.StageEditor.StageEditorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             xmlns:c="clr-namespace:Lf2ModKit.App.Controls"
+             AllowDrop="True"
+             Focusable="True"
+             DragOver="UserControl_DragOver"
+             Drop="UserControl_Drop"
+             Unloaded="UserControl_Unloaded"
+             PreviewKeyDown="UserControl_PreviewKeyDown">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 頂部：載入 app 資料夾與關卡切換 -->
+        <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1"
+                CornerRadius="6" Padding="10" Margin="0,0,0,8">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Left" Content="開啟 app 資料夾..." Click="BtnOpenAppFolder_Click" Margin="0,0,10,0"
+                            ToolTip="選擇包含 _res_data、_res_bg、_res_pngs 的 app 目錄（也可直接把資料夾或 _stage.txt 拖進來）"/>
+
+                    <Button x:Name="BtnOpenLocation" DockPanel.Dock="Right" Content="開位置" Margin="6,0,0,0"
+                            Click="BtnOpenLocation_Click"/>
+                    <Button x:Name="BtnSaveAs" DockPanel.Dock="Right" Content="另存" Margin="6,0,0,0"
+                            Click="BtnSaveAs_Click"/>
+                    <Button x:Name="BtnSave" DockPanel.Dock="Right" Content="儲存" Margin="6,0,0,0"
+                            Click="BtnSave_Click"/>
+                    <Button DockPanel.Dock="Right" Content="重整" Margin="6,0,0,0"
+                            Click="BtnReload_Click"/>
+
+                    <TextBox x:Name="TxtStageFilePath" IsReadOnly="True" VerticalContentAlignment="Center"
+                             Padding="6,4" ToolTip="目前編輯的 _stage.txt 路徑"/>
+                </DockPanel>
+
+                <WrapPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                        <TextBlock Text="關卡：" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <ComboBox x:Name="CmbStages" Width="195" DisplayMemberPath="DisplayTitle"
+                                  SelectionChanged="CmbStages_SelectionChanged"/>
+                        <Button Content="+關" Padding="6,2" Margin="4,0,0,0" Click="BtnAddStage_Click" ToolTip="新增關卡"/>
+                        <Button Content="刪關" Padding="6,2" Margin="3,0,0,0" Click="BtnDeleteStage_Click" ToolTip="刪除目前關卡"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                        <TextBlock Text="關卡編號：" VerticalAlignment="Center" Margin="0,0,3,0"
+                                   ToolTip="對應參數：&lt;stage&gt; id"/>
+                        <TextBox x:Name="TxtStageId" Width="42" Padding="5,3"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 ToolTip="對應參數：&lt;stage&gt; id"
+                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                 LostFocus="StageHeaderBox_LostFocus"
+                                 TextChanged="StageHeader_Changed"/>
+                        <TextBlock Text="名稱備註：" VerticalAlignment="Center" Margin="10,0,3,0"
+                                   ToolTip="對應語法：#stage ..."/>
+                        <TextBox x:Name="TxtStageComment" Width="105" Padding="5,3"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 ToolTip="對應語法：#stage ...（僅供辨識顯示）"
+                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                 LostFocus="StageHeaderBox_LostFocus"
+                                 TextChanged="StageHeader_Changed"/>
+                    </StackPanel>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 中央工作區 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="405" MinWidth="330" MaxWidth="560"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="*" MinWidth="400"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左側：波次清單 + 寬敞的兵力清單 -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="185" MinHeight="120" MaxHeight="440"/>
+                    <RowDefinition Height="8"/>
+                    <RowDefinition Height="*" MinHeight="150"/>
+                </Grid.RowDefinitions>
+
+                <!-- 波次清單 (<phase>) -->
+                <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1"
+                        CornerRadius="6" Padding="8">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="波次" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="試算人數:" VerticalAlignment="Center" Margin="0,0,3,0" FontSize="11.5"
+                                           ToolTip="依各列人數倍率 (ratio) 試算 1P～8P 本波實際生成總數"/>
+                                <ComboBox x:Name="CmbSimPlayers" Width="54" SelectedIndex="0"
+                                          ToolTip="試算幾人遊玩時本波生出的總隻數（僅供試算，不影響存檔）"
+                                          SelectionChanged="CmbSimPlayers_SelectionChanged">
+                                    <ComboBoxItem Content="1P" Tag="1"/>
+                                    <ComboBoxItem Content="2P" Tag="2"/>
+                                    <ComboBoxItem Content="3P" Tag="3"/>
+                                    <ComboBoxItem Content="4P" Tag="4"/>
+                                    <ComboBoxItem Content="5P" Tag="5"/>
+                                    <ComboBoxItem Content="6P" Tag="6"/>
+                                    <ComboBoxItem Content="7P" Tag="7"/>
+                                    <ComboBoxItem Content="8P" Tag="8"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="+波" Padding="6,2" Margin="3,0,0,0" Click="BtnAddPhase_Click"/>
+                                <Button Content="複製" Padding="5,2" Margin="3,0,0,0" Click="BtnDupPhase_Click"/>
+                                <Button Content="上" Padding="5,2" Margin="3,0,0,0" Click="BtnMovePhaseUp_Click"/>
+                                <Button Content="下" Padding="5,2" Margin="3,0,0,0" Click="BtnMovePhaseDown_Click"/>
+                                <Button Content="刪" Padding="5,2" Margin="3,0,0,0" Click="BtnDeletePhase_Click"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+                                <TextBlock Text="推進界線：" VerticalAlignment="Center" Margin="0,0,3,0"
+                                           ToolTip="對應參數：bound&#x0a;這波玩家與鏡頭可向右推進的最大界線"/>
+                                <TextBox x:Name="TxtPhaseBound" Width="52" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True"
+                                         ToolTip="對應參數：bound&#x0a;這波玩家與鏡頭可向右推進的最大界線"
+                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                         LostFocus="PhaseBox_LostFocus"
+                                         TextChanged="PhaseInput_Changed"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+                                <TextBlock Text="BGM：" VerticalAlignment="Center" Margin="0,0,3,0"
+                                           ToolTip="對應參數：music&#x0a;進入此波時切換的背景音樂（例如 mp3/boss1）"/>
+                                <TextBox x:Name="TxtPhaseMusic" Width="88" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True"
+                                         ToolTip="對應參數：music&#x0a;進入此波時切換的背景音樂（例如 mp3/boss1）"
+                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                         LostFocus="PhaseBox_LostFocus"
+                                         TextChanged="PhaseInput_Changed"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                <TextBlock Text="清關跳往：" VerticalAlignment="Center" Margin="0,0,3,0"
+                                           ToolTip="對應參數：when_clear_goto_phase&#x0a;清光本波後跳轉到第幾波（留空代表進下一波）"/>
+                                <TextBox x:Name="TxtPhaseGoto" Width="38" Padding="4,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True"
+                                         ToolTip="對應參數：when_clear_goto_phase&#x0a;清光本波後跳轉到第幾波（留空代表進下一波）"
+                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                         LostFocus="PhaseBox_LostFocus"
+                                         TextChanged="PhaseInput_Changed"/>
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <DataGrid x:Name="PhaseGrid"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  CanUserSortColumns="False"
+                                  CanUserResizeRows="False"
+                                  HeadersVisibility="Column"
+                                  SelectionChanged="PhaseGrid_SelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="26"/>
+                                <DataGridTextColumn Header="推進界線" Binding="{Binding Bound}" Width="60"/>
+                                <DataGridTextColumn Header="試算" Binding="{Binding SimCountText}" Width="44"/>
+                                <DataGridTextColumn Header="BGM" Binding="{Binding MusicDisplay}" Width="78"/>
+                                <DataGridTextColumn Header="備註" Binding="{Binding Comment}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Border>
+
+                <GridSplitter Grid.Row="1"
+                              Height="8"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Stretch"
+                              ResizeDirection="Rows"
+                              ResizeBehavior="PreviousAndNext"
+                              Background="#2A2A30"
+                              Cursor="SizeNS"
+                              ToolTip="上下拖曳調整波次與角色清單高度"/>
+
+                <!-- 本波兵力 / 道具清單（主要操作區：放入、移除、點設定） -->
+                <Border Grid.Row="2" Background="#222226" BorderBrush="#333337" BorderThickness="1"
+                        CornerRadius="6" Padding="8">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="本波角色 / 道具（雙擊或點 ⚙ 設定參數）" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <WrapPanel>
+                                <Button Content="+ 放入角色/道具" Padding="9,3" Margin="0,0,4,2"
+                                        Click="BtnPickAndAdd_Click"/>
+                                <Button Content="移除" Padding="7,3" Margin="0,0,4,2" Click="BtnDeleteSpawn_Click"/>
+                                <Button Content="複製" Padding="7,3" Margin="0,0,4,2" Click="BtnDupSpawn_Click"/>
+                                <Button Content="設定參數..." Padding="8,3" Margin="0,0,4,2" Click="BtnEditSelectedSpawn_Click"/>
+                                <Button Content="上" Padding="6,3" Margin="0,0,3,2" Click="BtnMoveSpawnUp_Click"/>
+                                <Button Content="下" Padding="6,3" Margin="0,0,0,2" Click="BtnMoveSpawnDown_Click"/>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <DataGrid x:Name="SpawnGrid"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  CanUserSortColumns="False"
+                                  CanUserResizeRows="False"
+                                  HeadersVisibility="Column"
+                                  SelectionChanged="SpawnGrid_SelectionChanged"
+                                  MouseDoubleClick="SpawnGrid_MouseDoubleClick">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="圖" Width="34">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Image Source="{Binding PortraitImage}" Width="24" Height="24"
+                                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="物件" Binding="{Binding NameDisplay}" Width="*"/>
+                                <DataGridTextColumn Header="身分" Binding="{Binding RoleDisplay}" Width="46"/>
+                                <DataGridTextColumn Header="血量" Binding="{Binding HpDisplay}" Width="42"/>
+                                <DataGridTextColumn Header="位置" Binding="{Binding XDisplay}" Width="46"/>
+                                <DataGridTemplateColumn Header="" Width="38">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="⚙" Click="BtnRowSettings_Click"
+                                                    Padding="0" MinWidth="26" Height="22"
+                                                    HorizontalAlignment="Center"
+                                                    Background="Transparent" BorderThickness="0"
+                                                    ToolTip="設定這隻角色／道具的參數"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent" Cursor="SizeWE"/>
+
+            <!-- 右側：復原重做 + 地圖兵力全景預覽 -->
+            <Border Grid.Column="2" Background="#141414" BorderBrush="#333337" BorderThickness="1" CornerRadius="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="0,0,0,1" Padding="10,6">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="BtnUndo" Content="↶ 復原" Padding="8,3" Margin="0,0,6,0"
+                                        Click="BtnUndo_Click" ToolTip="復原 (Ctrl+Z)"/>
+                                <Button x:Name="BtnRedo" Content="↷ 重做" Padding="8,3" Margin="0,0,12,0"
+                                        Click="BtnRedo_Click" ToolTip="重做 (Ctrl+Y)"/>
+                            </StackPanel>
+
+                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox x:Name="ChkShowLabels" Content="顯示標籤" IsChecked="True" Margin="0,0,10,0"
+                                          VerticalAlignment="Center"
+                                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                                <CheckBox x:Name="ChkShowZBand" Content="Z 軸範圍" IsChecked="True"
+                                          VerticalAlignment="Center"
+                                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                            </WrapPanel>
+
+                            <TextBlock x:Name="TxtMapSummary" Text="" Foreground="#B0B0B8"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Border>
+
+                    <c:ZoomPanViewport x:Name="Viewport"
+                                       Grid.Row="1"
+                                       UseCheckerBackground="False"
+                                       ShowBackgroundToggle="True"
+                                       AllowLeftButtonPan="True"
+                                       EmptyText="請點上方「開啟 app 資料夾...」或把 app 資料夾 / _stage.txt 拖進來"
+                                       InteractionHint="滾輪縮放｜單擊拖曳角色左右改位置｜雙擊角色開參數設定｜紅線可左右拖曳推進界線"
+                                       StageLeftButtonDown="Viewport_StageLeftButtonDown"
+                                       StageMouseMove="Viewport_StageMouseMove"
+                                       StageLeftButtonUp="Viewport_StageLeftButtonUp"
+                                       StageMouseCaptureLost="Viewport_StageMouseCaptureLost"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 底部狀態列 -->
+        <Grid Grid.Row="2" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="StatusBanner" Grid.Column="0" CornerRadius="4" Padding="8,6" Background="#1B3A24">
+                <TextBlock x:Name="TxtStatus" Text="請開啟 LF2R 的 app 資料夾（含 _res_data、_res_bg、_res_pngs）。"
+                           Foreground="#81C784" TextWrapping="Wrap"/>
+            </Border>
+
+            <Button x:Name="BtnCopyTxt" Grid.Column="1" Content="複製 _stage.txt" Margin="8,0,0,0"
+                    Click="BtnCopyTxt_Click"/>
+        </Grid>
+
+        <!-- 載入中全畫面鎖定遮罩 -->
+        <Grid x:Name="LoadingOverlay"
+              Grid.RowSpan="3"
+              Background="#B8000000"
+              Visibility="Collapsed"
+              IsHitTestVisible="True">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="#25252B" BorderBrush="#45454F" BorderThickness="1"
+                    CornerRadius="8" Padding="24,18">
+                <StackPanel>
+                    <TextBlock x:Name="TxtLoadingMessage"
+                               Text="正在載入關卡、地圖與角色圖檔..."
+                               FontSize="14" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                    <ProgressBar IsIndeterminate="True" Width="250" Height="8"
+                                 Foreground="#4FC3F7" Background="#18181C" BorderBrush="#333337"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
