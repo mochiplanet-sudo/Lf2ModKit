@@ -1021,7 +1021,7 @@ public static class LegacyConverterService
             return false;
         }
 
-        string stem = norm[5..^4];
+        string stem = Path.GetFileNameWithoutExtension(norm);
         return int.TryParse(stem, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num)
             && num >= 1 && num <= 99;
     }
