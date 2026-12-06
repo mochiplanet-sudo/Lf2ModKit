@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using Lf2ModKit.Core.Common;
 using SkiaSharp;
@@ -28,6 +29,28 @@ public sealed class Lf2rBgRenderer : IDisposable
         foreach (var entry in _imageCache.Values)
             entry.Image.Dispose();
         _imageCache.Clear();
+    }
+
+    public static bool TryGetLayerLogicalWidth(
+        Lf2rBgLayer layer,
+        string? bgFilePath,
+        string? explicitAppRoot,
+        int docScale,
+        out int logicalWidth)
+    {
+        logicalWidth = 0;
+        if (layer.RectColor565.HasValue)
+            return false;
+
+        string? resolved = !string.IsNullOrWhiteSpace(layer.PendingSourcePath) && File.Exists(layer.PendingSourcePath)
+            ? layer.PendingSourcePath
+            : Lf2rBgParser.ResolveAssetImagePath(layer.ImagePath, bgFilePath, explicitAppRoot);
+
+        if (resolved == null || !SkiaImageHelper.TryGetDimensions(resolved, out int pxW, out _) || pxW <= 0)
+            return false;
+
+        logicalWidth = Math.Max(1, (int)Math.Round(pxW / (double)Math.Max(1, docScale)));
+        return true;
     }
 
     public static string CreateNewMapFolder(string targetMapFolder, string mapName)
@@ -80,6 +103,7 @@ public sealed class Lf2rBgRenderer : IDisposable
         doc.Layers.Add(new Lf2rBgLayer
         {
             ImagePath = $"_res_bg/{safeName}/0",
+            IsVisible = true,
             IsLocked = true,
             Transparency = 0,
             Width = 3200,
@@ -108,7 +132,7 @@ public sealed class Lf2rBgRenderer : IDisposable
         for (int i = doc.Layers.Count - 1; i >= 0; i--)
         {
             var layer = doc.Layers[i];
-            if (layer.IsLocked)
+            if (!layer.IsVisible || layer.IsLocked)
                 continue;
 
             if (layer.Cc.HasValue && layer.Cc.Value > 0)
@@ -207,21 +231,98 @@ public sealed class Lf2rBgRenderer : IDisposable
         string? explicitAppRoot,
         BgRenderOptions options)
     {
-        int docScale = Math.Max(1, doc.Upscale);
-        int logicalW = options.PanoramaMode ? Math.Max(ScreenLogicalWidth, doc.Width) : ScreenLogicalWidth;
-        int logicalH = ScreenLogicalHeight;
+        using var surface = RenderToSurface(
+            doc, bgFilePath, explicitAppRoot, options,
+            out int canvasW, out int canvasH, out int logicalW, out int logicalH,
+            out int renderScale, out var missingAssets, out var layerBounds);
 
-        const int renderScale = 1;
-        int canvasW = logicalW;
-        int canvasH = logicalH;
+        using var snapshot = surface.Snapshot();
+        byte[] pngBytes = SkiaImageHelper.EncodePng(snapshot);
+
+        return new BgRenderResult(
+            pngBytes,
+            canvasW,
+            canvasH,
+            logicalW,
+            logicalH,
+            renderScale,
+            missingAssets,
+            layerBounds);
+    }
+
+    public BgRawRenderResult RenderPreviewRaw(
+        Lf2rBgDocument doc,
+        string? bgFilePath,
+        string? explicitAppRoot,
+        BgRenderOptions options)
+    {
+        using var surface = RenderToSurface(
+            doc, bgFilePath, explicitAppRoot, options,
+            out int canvasW, out int canvasH, out int logicalW, out int logicalH,
+            out int renderScale, out var missingAssets, out var layerBounds);
+
+        int stride = canvasW * 4;
+        byte[] bgraBytes = new byte[stride * canvasH];
+
+        using var pixmap = surface.PeekPixels();
+        if (pixmap != null && pixmap.RowBytes == stride)
+        {
+            Marshal.Copy(pixmap.GetPixels(), bgraBytes, 0, bgraBytes.Length);
+        }
+        else
+        {
+            var handle = GCHandle.Alloc(bgraBytes, GCHandleType.Pinned);
+            try
+            {
+                var info = new SKImageInfo(canvasW, canvasH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                surface.ReadPixels(info, handle.AddrOfPinnedObject(), stride, 0, 0);
+            }
+            finally
+            {
+                handle.Free();
+            }
+        }
+
+        return new BgRawRenderResult(
+            bgraBytes,
+            stride,
+            canvasW,
+            canvasH,
+            logicalW,
+            logicalH,
+            renderScale,
+            missingAssets,
+            layerBounds);
+    }
+
+    private SKSurface RenderToSurface(
+        Lf2rBgDocument doc,
+        string? bgFilePath,
+        string? explicitAppRoot,
+        BgRenderOptions options,
+        out int canvasW,
+        out int canvasH,
+        out int logicalW,
+        out int logicalH,
+        out int renderScale,
+        out List<string> missingAssets,
+        out List<RenderedLayerRect> layerBounds)
+    {
+        int docScale = Math.Max(1, doc.Upscale);
+        logicalW = options.PanoramaMode ? Math.Max(ScreenLogicalWidth, doc.Width) : ScreenLogicalWidth;
+        logicalH = ScreenLogicalHeight;
+
+        renderScale = 1;
+        canvasW = logicalW;
+        canvasH = logicalH;
 
         int maxCamX = Math.Max(0, doc.Width - ScreenLogicalWidth);
         int camX = Math.Clamp(options.CameraX, 0, maxCamX);
 
-        var missingAssets = new List<string>();
-        var layerBounds = new List<RenderedLayerRect>();
+        missingAssets = new List<string>();
+        layerBounds = new List<RenderedLayerRect>();
 
-        using var surface = SKSurface.Create(new SKImageInfo(canvasW, canvasH, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var surface = SKSurface.Create(new SKImageInfo(canvasW, canvasH, SKColorType.Bgra8888, SKAlphaType.Premul));
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.Transparent);
 
@@ -231,6 +332,8 @@ public sealed class Lf2rBgRenderer : IDisposable
         for (int i = 0; i < doc.Layers.Count; i++)
         {
             var layer = doc.Layers[i];
+            if (!layer.IsVisible)
+                continue;
 
             if (layer.Cc.HasValue && layer.Cc.Value > 0)
             {
@@ -327,18 +430,7 @@ public sealed class Lf2rBgRenderer : IDisposable
             }
         }
 
-        using var snapshot = surface.Snapshot();
-        byte[] pngBytes = SkiaImageHelper.EncodePng(snapshot);
-
-        return new BgRenderResult(
-            pngBytes,
-            canvasW,
-            canvasH,
-            logicalW,
-            logicalH,
-            renderScale,
-            missingAssets,
-            layerBounds);
+        return surface;
     }
 
     public static double ComputeLayerScrollX(int bgWidth, int layerWidth, int cameraX)

@@ -20,6 +20,7 @@ public sealed class Lf2rBgLayer
 {
     public string ImagePath { get; set; } = string.Empty;
     public string? PendingSourcePath { get; set; }
+    public bool IsVisible { get; set; } = true;
     public bool IsLocked { get; set; }
     public int? Transparency { get; set; } = 0;
     public int Width { get; set; } = 800;
@@ -36,6 +37,7 @@ public sealed class Lf2rBgLayer
     {
         ImagePath = ImagePath,
         PendingSourcePath = PendingSourcePath,
+        IsVisible = IsVisible,
         IsLocked = IsLocked,
         Transparency = Transparency,
         Width = Width,
@@ -86,6 +88,17 @@ public sealed record RenderedLayerRect(
 
 public sealed record BgRenderResult(
     byte[] PngBytes,
+    int CanvasWidth,
+    int CanvasHeight,
+    int LogicalWidth,
+    int LogicalHeight,
+    int RenderScale,
+    IReadOnlyList<string> MissingAssets,
+    IReadOnlyList<RenderedLayerRect> LayerBounds);
+
+public sealed record BgRawRenderResult(
+    byte[] BgraBytes,
+    int Stride,
     int CanvasWidth,
     int CanvasHeight,
     int LogicalWidth,

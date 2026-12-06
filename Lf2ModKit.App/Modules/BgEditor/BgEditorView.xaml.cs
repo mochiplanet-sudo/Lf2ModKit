@@ -12,6 +12,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Lf2ModKit.App.Behaviors;
 using Lf2ModKit.App.Common;
@@ -38,7 +39,8 @@ public partial class BgEditorView : UserControl
         string SerializedText,
         int SelectedIndex,
         List<string?> PendingPaths,
-        List<bool> LockStates);
+        List<bool> LockStates,
+        List<bool> VisibleStates);
 
     private sealed record CachedAnimFrame(
         ImageSource Image,
@@ -48,12 +50,16 @@ public partial class BgEditorView : UserControl
     private const int MaxUndoSteps = 60;
     private const int MaxCachedAnimFrames = 120;
     private const double TargetFpsIntervalMs = 1000.0 / 30.0;
+    private const double CruiseSpeedPxPerSec = 360.0;
+    private const double CruiseEdgePauseSec = 0.50;
 
     private readonly bool _isInitialized;
     private readonly Lf2rBgRenderer _renderer = new();
     private readonly DebounceDispatcher _renderDebounce = new(65);
     private readonly DispatcherTimer _animTimer;
     private readonly Stopwatch _animStopwatch = new();
+    private readonly DispatcherTimer _cruiseTimer;
+    private readonly Stopwatch _cruiseStopwatch = new();
     private readonly Dictionary<int, CachedAnimFrame> _animFrameCache = new();
     private readonly ObservableCollection<BgLayerRow> _layerRows = new();
     private readonly Canvas _guideOverlay = new() { IsHitTestVisible = false };
@@ -69,6 +75,7 @@ public partial class BgEditorView : UserControl
     private string? _explicitAppRoot;
     private int _lastStageW;
     private int _lastStageH;
+    private string? _lastStatusKey;
     private IReadOnlyList<RenderedLayerRect> _lastLayerBounds = Array.Empty<RenderedLayerRect>();
 
     private bool _isUpdatingHeader;
@@ -83,6 +90,11 @@ public partial class BgEditorView : UserControl
     private int _animTick;
     private int _animStartTick;
 
+    private double _cruisePosition;
+    private int _cruiseDirection = 1;
+    private double _cruisePauseRemainingSec;
+    private double _lastCruiseElapsedSec;
+
     public BgEditorView()
     {
         InitializeComponent();
@@ -96,6 +108,12 @@ public partial class BgEditorView : UserControl
         };
         _animTimer.Tick += AnimTimer_Tick;
 
+        _cruiseTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _cruiseTimer.Tick += CruiseTimer_Tick;
+
         _isInitialized = true;
         UpdateUndoRedoButtons();
         PopulateHeaderControls();
@@ -107,6 +125,7 @@ public partial class BgEditorView : UserControl
     {
         _renderDebounce.Cancel();
         StopAnimation();
+        StopCruise();
         _animFrameCache.Clear();
     }
 
@@ -116,7 +135,8 @@ public partial class BgEditorView : UserControl
         Lf2rBgParser.Serialize(_doc),
         LayerGrid.SelectedIndex,
         _doc.Layers.Select(l => l.PendingSourcePath).ToList(),
-        _doc.Layers.Select(l => l.IsLocked).ToList());
+        _doc.Layers.Select(l => l.IsLocked).ToList(),
+        _doc.Layers.Select(l => l.IsVisible).ToList());
 
     private void PushUndoSnapshot(EditorSnapshot snapshot)
     {
@@ -159,6 +179,7 @@ public partial class BgEditorView : UserControl
         {
             restored.Layers[i].PendingSourcePath = i < snap.PendingPaths.Count ? snap.PendingPaths[i] : null;
             restored.Layers[i].IsLocked = i < snap.LockStates.Count ? snap.LockStates[i] : true;
+            restored.Layers[i].IsVisible = i < snap.VisibleStates.Count ? snap.VisibleStates[i] : true;
         }
 
         _doc = restored;
@@ -372,12 +393,14 @@ public partial class BgEditorView : UserControl
     {
         try
         {
+            StopCruise();
             var parsed = Lf2rBgParser.ParseFile(filePath);
             _doc = parsed;
             _currentBgFilePath = filePath;
             _currentMapFolder = System.IO.Path.GetDirectoryName(filePath);
             _explicitAppRoot = Lf2rBgParser.ResolveAppRoot(filePath);
             TxtBgFilePath.Text = filePath;
+            _lastStatusKey = null;
 
             ClearUndoHistory();
             _renderer.ClearCache();
@@ -449,6 +472,7 @@ public partial class BgEditorView : UserControl
             {
                 ImagePath = relPath,
                 PendingSourcePath = pendingPath,
+                IsVisible = true,
                 IsLocked = false,
                 Transparency = 0,
                 Width = Math.Min(_doc.Width, logicalW),
@@ -631,6 +655,8 @@ public partial class BgEditorView : UserControl
         if (TryParseInt(TxtUpscale.Text, out int up) && up >= 1 && up <= 16)
         {
             _doc.Upscale = up;
+            if (LayerGrid.SelectedItem is BgLayerRow row)
+                UpdateRightEdgeHint(row.Layer);
             needRender = true;
         }
         if (TryParseInt(TxtShadowW.Text, out int sw) && sw >= 1)
@@ -682,7 +708,7 @@ public partial class BgEditorView : UserControl
 
     #endregion
 
-    #region 圖層清單、鎖定與屬性編輯
+    #region 圖層清單、顯示/鎖定開關與屬性編輯
 
     private void RebuildLayerRows(int? selectIndex)
     {
@@ -702,6 +728,28 @@ public partial class BgEditorView : UserControl
         var row = LayerGrid.SelectedItem as BgLayerRow;
         PopulateInspector(row?.Layer);
         DrawGuidesOverlay();
+    }
+
+    private void BtnToggleRowVisible_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.DataContext is not BgLayerRow row)
+            return;
+
+        row.Layer.IsVisible = !row.Layer.IsVisible;
+        row.NotifyAll();
+        _animFrameCache.Clear();
+        RenderNow(fitToView: false);
+    }
+
+    private void BtnShowAll_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var row in _layerRows)
+        {
+            row.Layer.IsVisible = true;
+            row.NotifyAll();
+        }
+        _animFrameCache.Clear();
+        RenderNow(fitToView: false);
     }
 
     private void BtnToggleRowLock_Click(object sender, RoutedEventArgs e)
@@ -746,6 +794,7 @@ public partial class BgEditorView : UserControl
                 ChkIsRect.IsChecked = false;
                 ChkHasAnim.IsChecked = false;
                 UpdateInspectorFieldStates();
+                UpdateRightEdgeHint(null);
                 return;
             }
 
@@ -769,6 +818,7 @@ public partial class BgEditorView : UserControl
             TxtLayerHeight.Text = (layer.Height ?? 172).ToString(CultureInfo.InvariantCulture);
             UpdateRectHexDisplay(rectVal);
             UpdateInspectorFieldStates();
+            UpdateRightEdgeHint(layer);
         }
         finally
         {
@@ -786,6 +836,67 @@ public partial class BgEditorView : UserControl
         ChkHasAnim.IsEnabled = !isRect;
         bool showAnim = !isRect && ChkHasAnim.IsChecked == true;
         PanelAnim.Visibility = showAnim ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateRightEdgeHint(Lf2rBgLayer? layer)
+    {
+        if (layer == null || layer.RectColor565.HasValue)
+        {
+            TxtRightEdgeHint.Text = string.Empty;
+            BtnSnapRightEdge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (layer.Loop is > 0)
+        {
+            TxtRightEdgeHint.Text = $"已設 loop: {layer.Loop}（水平重複平鋪，不會露白）";
+            TxtRightEdgeHint.Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 166));
+            BtnSnapRightEdge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!Lf2rBgRenderer.TryGetLayerLogicalWidth(
+                layer, _currentBgFilePath, _explicitAppRoot, Math.Max(1, _doc.Upscale), out int imgLogicalW))
+        {
+            TxtRightEdgeHint.Text = string.Empty;
+            BtnSnapRightEdge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int maxSafeWidth = layer.X + imgLogicalW;
+        int shortage = layer.Width - maxSafeWidth;
+        int moveDist = layer.Width - Lf2rBgRenderer.ScreenLogicalWidth;
+
+        if (shortage > 0)
+        {
+            TxtRightEdgeHint.Text = $"⚠ 若右側沒接圖，鏡頭到底會少 {shortage} px（不露白建議 ≦ {maxSafeWidth}）";
+            TxtRightEdgeHint.Foreground = new SolidColorBrush(Color.FromRgb(255, 183, 77));
+            BtnSnapRightEdge.Tag = maxSafeWidth;
+            BtnSnapRightEdge.Visibility = Visibility.Visible;
+        }
+        else if (shortage == 0)
+        {
+            TxtRightEdgeHint.Text = $"右緣剛好切齊最右端（全程移動 {moveDist:+#;-#;0} px）";
+            TxtRightEdgeHint.Foreground = new SolidColorBrush(Color.FromRgb(129, 199, 132));
+            BtnSnapRightEdge.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            TxtRightEdgeHint.Text = $"右緣可覆蓋到底（餘 {-shortage} px｜全程移動 {moveDist:+#;-#;0} px）";
+            TxtRightEdgeHint.Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 166));
+            BtnSnapRightEdge.Tag = maxSafeWidth;
+            BtnSnapRightEdge.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void BtnSnapRightEdge_Click(object sender, RoutedEventArgs e)
+    {
+        if (LayerGrid.SelectedItem is not BgLayerRow) return;
+        if (BtnSnapRightEdge.Tag is not int targetWidth) return;
+
+        CommitPendingTextUndo();
+        PushUndoSnapshot(CaptureSnapshot());
+        TxtLayerWidth.Text = Math.Max(0, targetWidth).ToString(CultureInfo.InvariantCulture);
     }
 
     private void LayerInput_Changed(object sender, TextChangedEventArgs e)
@@ -822,6 +933,7 @@ public partial class BgEditorView : UserControl
             if (TryParseInt(TxtLayerHeight.Text, out int h) && h > 0) layer.Height = h;
         }
 
+        UpdateRightEdgeHint(layer);
         row.NotifyAll();
         ScheduleRender();
     }
@@ -866,6 +978,7 @@ public partial class BgEditorView : UserControl
         }
 
         UpdateInspectorFieldStates();
+        UpdateRightEdgeHint(layer);
         row.NotifyAll();
         ScheduleRender();
     }
@@ -930,6 +1043,7 @@ public partial class BgEditorView : UserControl
                 row.Layer.ImagePath = $"_res_bg/{folderToken}/{System.IO.Path.GetFileNameWithoutExtension(srcPath)}";
             }
             TxtLayerImagePath.Text = row.Layer.ImagePath;
+            UpdateRightEdgeHint(row.Layer);
             row.NotifyAll();
         }
         finally
@@ -949,6 +1063,7 @@ public partial class BgEditorView : UserControl
         var newLayer = new Lf2rBgLayer
         {
             ImagePath = "_res_bg/new_layer_x3",
+            IsVisible = true,
             IsLocked = false,
             Transparency = 0,
             Width = _doc.Width,
@@ -1019,7 +1134,7 @@ public partial class BgEditorView : UserControl
 
     #endregion
 
-    #region 鏡頭、30 FPS 動畫與實色像素穿透拖曳
+    #region 鏡頭巡航、30 FPS 動畫與實色像素穿透拖曳
 
     private void ViewOption_Changed(object sender, RoutedEventArgs e)
     {
@@ -1037,17 +1152,25 @@ public partial class BgEditorView : UserControl
     private void SldCameraX_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!_isInitialized || _isSyncingCamera) return;
+        StopCruise();
+
+        int nextCam = (int)Math.Round(e.NewValue);
+        if (nextCam == _cameraX)
+            return;
+
         _isSyncingCamera = true;
         try
         {
-            _cameraX = (int)Math.Round(e.NewValue);
+            _cameraX = nextCam;
             TxtCameraX.Text = _cameraX.ToString(CultureInfo.InvariantCulture);
         }
         finally
         {
             _isSyncingCamera = false;
         }
-        ScheduleRender();
+
+        _animFrameCache.Clear();
+        RenderNow(fitToView: false);
     }
 
     private void TxtCameraX_TextChanged(object sender, TextChangedEventArgs e)
@@ -1055,6 +1178,7 @@ public partial class BgEditorView : UserControl
         if (!_isInitialized || _isSyncingCamera) return;
         if (!TryParseInt(TxtCameraX.Text, out int val)) return;
 
+        StopCruise();
         _isSyncingCamera = true;
         try
         {
@@ -1067,6 +1191,93 @@ public partial class BgEditorView : UserControl
             _isSyncingCamera = false;
         }
         ScheduleRender();
+    }
+
+    private void BtnCruiseCamera_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cruiseTimer.IsEnabled)
+            StopCruise();
+        else
+            StartCruise();
+    }
+
+    private void StartCruise()
+    {
+        int maxCam = Math.Max(0, _doc.Width - Lf2rBgRenderer.ScreenLogicalWidth);
+        if (maxCam <= 0)
+        {
+            StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, "地圖寬度小於等於 794，沒有可移動的鏡頭距離。");
+            return;
+        }
+
+        _cruisePosition = Math.Clamp(_cameraX, 0, maxCam);
+        _cruiseDirection = _cameraX >= maxCam ? -1 : 1;
+        _cruisePauseRemainingSec = 0;
+        _lastCruiseElapsedSec = 0;
+        _cruiseStopwatch.Restart();
+        _cruiseTimer.Start();
+        BtnCruiseCamera.Content = "⏸ 停巡航";
+    }
+
+    private void StopCruise()
+    {
+        _cruiseTimer.Stop();
+        _cruiseStopwatch.Stop();
+        if (BtnCruiseCamera != null)
+            BtnCruiseCamera.Content = "▶ 巡航";
+    }
+
+    private void CruiseTimer_Tick(object? sender, EventArgs e)
+    {
+        int maxCam = Math.Max(0, _doc.Width - Lf2rBgRenderer.ScreenLogicalWidth);
+        if (maxCam <= 0)
+        {
+            StopCruise();
+            return;
+        }
+
+        double nowSec = _cruiseStopwatch.Elapsed.TotalSeconds;
+        double dt = Math.Clamp(nowSec - _lastCruiseElapsedSec, 0.0, 0.1);
+        _lastCruiseElapsedSec = nowSec;
+
+        if (_cruisePauseRemainingSec > 0)
+        {
+            _cruisePauseRemainingSec -= dt;
+            return;
+        }
+
+        _cruisePosition += _cruiseDirection * CruiseSpeedPxPerSec * dt;
+        if (_cruisePosition >= maxCam)
+        {
+            _cruisePosition = maxCam;
+            _cruiseDirection = -1;
+            _cruisePauseRemainingSec = CruiseEdgePauseSec;
+        }
+        else if (_cruisePosition <= 0)
+        {
+            _cruisePosition = 0;
+            _cruiseDirection = 1;
+            _cruisePauseRemainingSec = CruiseEdgePauseSec;
+        }
+
+        int nextCam = (int)Math.Round(_cruisePosition);
+        if (nextCam == _cameraX)
+            return;
+
+        _cameraX = nextCam;
+        _isSyncingCamera = true;
+        try
+        {
+            SldCameraX.Value = _cameraX;
+            TxtCameraX.Text = _cameraX.ToString(CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            _isSyncingCamera = false;
+        }
+
+        _animFrameCache.Clear();
+        RenderNow(fitToView: false);
     }
 
     private void TxtAnimTick_TextChanged(object sender, TextChangedEventArgs e)
@@ -1138,7 +1349,7 @@ public partial class BgEditorView : UserControl
             _isUpdatingAnimTick = false;
         }
 
-        if (_animFrameCache.TryGetValue(_animTick, out var cached))
+        if (!_cruiseTimer.IsEnabled && _animFrameCache.TryGetValue(_animTick, out var cached))
         {
             Viewport.Source = cached.Image;
             _lastLayerBounds = cached.Bounds;
@@ -1146,7 +1357,7 @@ public partial class BgEditorView : UserControl
             return;
         }
 
-        RenderNow(fitToView: false, cacheAnimFrame: true);
+        RenderNow(fitToView: false, cacheAnimFrame: !_cruiseTimer.IsEnabled);
     }
 
     private BgRenderOptions CurrentRenderOptions() => new(
@@ -1266,6 +1477,7 @@ public partial class BgEditorView : UserControl
                 TxtLayerY.Text = row.Layer.Y.ToString(CultureInfo.InvariantCulture);
             }
 
+            UpdateRightEdgeHint(row.Layer);
             row.NotifyAll();
         }
         finally
@@ -1273,7 +1485,8 @@ public partial class BgEditorView : UserControl
             _isUpdatingInspector = false;
         }
 
-        ScheduleRender();
+        _animFrameCache.Clear();
+        RenderNow(fitToView: false);
         e.Handled = true;
     }
 
@@ -1314,7 +1527,7 @@ public partial class BgEditorView : UserControl
             if (distMax <= tol) return DragTarget.ZMax;
         }
 
-        if (LayerGrid.SelectedItem is BgLayerRow selectedRow && !selectedRow.Layer.IsLocked &&
+        if (LayerGrid.SelectedItem is BgLayerRow selectedRow && selectedRow.Layer.IsVisible && !selectedRow.Layer.IsLocked &&
             selectedRow.Layer.RectColor565.HasValue)
         {
             var sel = _lastLayerBounds.FirstOrDefault(r => r.LayerIndex == selectedRow.Index);
@@ -1362,13 +1575,23 @@ public partial class BgEditorView : UserControl
     {
         try
         {
-            var result = _renderer.RenderPreview(_doc, _currentBgFilePath, _explicitAppRoot, CurrentRenderOptions());
+            var result = _renderer.RenderPreviewRaw(_doc, _currentBgFilePath, _explicitAppRoot, CurrentRenderOptions());
             _lastLayerBounds = result.LayerBounds;
 
-            var bmp = ImageLoadHelper.LoadFromBytes(result.PngBytes);
+            var bmp = BitmapSource.Create(
+                result.CanvasWidth,
+                result.CanvasHeight,
+                96,
+                96,
+                PixelFormats.Pbgra32,
+                null,
+                result.BgraBytes,
+                result.Stride);
+            bmp.Freeze();
+
             Viewport.Source = bmp;
 
-            if (cacheAnimFrame && bmp != null && _animFrameCache.Count < MaxCachedAnimFrames)
+            if (cacheAnimFrame && _animFrameCache.Count < MaxCachedAnimFrames)
                 _animFrameCache[_animTick] = new CachedAnimFrame(bmp, result.LayerBounds);
 
             if (fitToView || _lastStageW != result.CanvasWidth || _lastStageH != result.CanvasHeight)
@@ -1384,16 +1607,27 @@ public partial class BgEditorView : UserControl
             DrawGuidesOverlay();
 
             if (result.MissingAssets.Count > 0)
-            {
-                string missingPreview = string.Join("、", result.MissingAssets.Take(3));
-                string suffix = result.MissingAssets.Count > 3 ? $" 等 {result.MissingAssets.Count} 張" : "";
-                StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, $"找不到圖檔：{missingPreview}{suffix}");
-            }
-            else if (!string.IsNullOrWhiteSpace(_currentBgFilePath))
-            {
-                StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus,
-                    $"已載入 {_doc.Name}｜圖層 {_doc.Layers.Count}｜寬度 {_doc.Width}");
-            }
+         {
+             string missingPreview = string.Join("、", result.MissingAssets.Take(3));
+             string suffix = result.MissingAssets.Count > 3 ? $" 等 {result.MissingAssets.Count} 張" : "";
+             string msg = $"找不到圖檔：{missingPreview}{suffix}";
+             string key = "W|" + msg;
+             if (_lastStatusKey != key)
+             {
+                 _lastStatusKey = key;
+                 StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, msg);
+             }
+         }
+         else if (!string.IsNullOrWhiteSpace(_currentBgFilePath))
+         {
+             string msg = $"已載入 {_doc.Name}｜圖層 {_doc.Layers.Count}｜寬度 {_doc.Width}";
+             string key = "S|" + msg;
+             if (_lastStatusKey != key)
+             {
+                 _lastStatusKey = key;
+                 StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, msg);
+             }
+         }
         }
         catch (Exception ex)
         {
@@ -1453,7 +1687,7 @@ public partial class BgEditorView : UserControl
             _guideOverlay.Children.Add(camBox);
         }
 
-        if (LayerGrid.SelectedItem is BgLayerRow selRow)
+        if (LayerGrid.SelectedItem is BgLayerRow selRow && selRow.Layer.IsVisible)
         {
             foreach (var rect in _lastLayerBounds)
             {
@@ -1548,6 +1782,8 @@ public partial class BgEditorView : UserControl
         public int Index { get; }
         public Lf2rBgLayer Layer { get; }
 
+        public string EyeIcon => Layer.IsVisible ? "👁" : "—";
+        public double EyeOpacity => Layer.IsVisible ? 1.0 : 0.45;
         public string LockIcon => Layer.IsLocked ? "🔒" : "🔓";
 
         public string NameDisplay
@@ -1571,6 +1807,8 @@ public partial class BgEditorView : UserControl
 
         public void NotifyAll()
         {
+            OnPropertyChanged(nameof(EyeIcon));
+            OnPropertyChanged(nameof(EyeOpacity));
             OnPropertyChanged(nameof(LockIcon));
             OnPropertyChanged(nameof(NameDisplay));
             OnPropertyChanged(nameof(X));

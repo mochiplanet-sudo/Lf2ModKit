@@ -173,7 +173,7 @@
         <!-- 中央工作區 -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="425" MinWidth="340" MaxWidth="620"/>
+                <ColumnDefinition Width="445" MinWidth="350" MaxWidth="620"/>
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="*" MinWidth="340"/>
             </Grid.ColumnDefinitions>
@@ -193,12 +193,14 @@
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                             <DockPanel Margin="0,0,0,4">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="👁全顯" Padding="6,2" Margin="0,0,4,0" Click="BtnShowAll_Click"
+                                            ToolTip="全部圖層設為顯示"/>
                                     <Button Content="🔒全鎖" Padding="6,2" Margin="0,0,4,0" Click="BtnLockAll_Click"
                                             ToolTip="鎖定全部圖層（左鍵拖曳純平移視窗）"/>
                                     <Button Content="🔓全解" Padding="6,2" Click="BtnUnlockAll_Click"
                                             ToolTip="解鎖全部圖層（左鍵可直接點圖拖曳）"/>
                                 </StackPanel>
-                                <TextBlock Text="圖層順序（上＝遠景底層 → 下＝前景上層）"
+                                <TextBlock Text="圖層順序（上＝遠景 → 下＝前景）"
                                            FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
                             </DockPanel>
                             <WrapPanel>
@@ -224,24 +226,37 @@
                                   HeadersVisibility="Column"
                                   SelectionChanged="LayerGrid_SelectionChanged">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn Header="鎖" Width="34">
+                                <DataGridTemplateColumn Header="顯" Width="38">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="{Binding EyeIcon}"
+                                                    Opacity="{Binding EyeOpacity}"
+                                                    Click="BtnToggleRowVisible_Click"
+                                                    Padding="0" MinWidth="26" Height="22" FontSize="12"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                    Background="Transparent" BorderThickness="0"
+                                                    ToolTip="點擊切換暫時隱藏 / 顯示（不影響存檔）"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTemplateColumn Header="鎖" Width="38">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Button Content="{Binding LockIcon}"
                                                     Click="BtnToggleRowLock_Click"
-                                                    Padding="0" MinWidth="24" Height="22"
+                                                    Padding="0" MinWidth="26" Height="22" FontSize="12"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                                     Background="Transparent" BorderThickness="0"
                                                     ToolTip="點擊切換🔒上鎖／🔓解鎖"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="26"/>
                                 <DataGridTextColumn Header="圖層" Binding="{Binding NameDisplay}" Width="*"/>
                                 <DataGridTextColumn Header="X" Binding="{Binding X}" Width="44"/>
-                                <DataGridTextColumn Header="Y" Binding="{Binding Y}" Width="42"/>
+                                <DataGridTextColumn Header="Y" Binding="{Binding Y}" Width="40"/>
                                 <DataGridTextColumn Header="W" Binding="{Binding Width}" Width="46"/>
                                 <DataGridTextColumn Header="Loop" Binding="{Binding LoopDisplay}" Width="42"/>
-                                <DataGridTextColumn Header="動畫" Binding="{Binding AnimDisplay}" Width="54"/>
+                                <DataGridTextColumn Header="動畫" Binding="{Binding AnimDisplay}" Width="52"/>
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>
@@ -264,7 +279,7 @@
                                      TextChanged="LayerInput_Changed"/>
                         </DockPanel>
 
-                        <WrapPanel Margin="0,0,0,6">
+                        <WrapPanel Margin="0,0,0,4">
                             <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
                                 <TextBlock Text="X：" VerticalAlignment="Center"/>
                                 <TextBox x:Name="TxtLayerX" Width="54" Padding="5,3"
@@ -299,6 +314,16 @@
                                          TextChanged="LayerInput_Changed"/>
                             </StackPanel>
                         </WrapPanel>
+
+                        <!-- 視差右端覆蓋檢查與一鍵切齊 -->
+                        <DockPanel Margin="0,0,0,6">
+                            <Button x:Name="BtnSnapRightEdge" DockPanel.Dock="Right" Content="切齊右端"
+                                    Padding="7,1" Margin="8,0,0,0" Visibility="Collapsed"
+                                    ToolTip="將「寬度(視差)」自動設為 X + 圖檔邏輯寬度，讓鏡頭拉到最右時剛好貼齊螢幕邊緣不露白"
+                                    Click="BtnSnapRightEdge_Click"/>
+                            <TextBlock x:Name="TxtRightEdgeHint" Text="" FontSize="11.5" Foreground="#9A9AA6"
+                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
 
                         <WrapPanel Margin="0,0,0,4">
                             <CheckBox x:Name="ChkLayerTransparency" Content="純黑變透明 (0=關 / 1=開)"
@@ -372,9 +397,9 @@
                 </Border>
             </Grid>
 
-            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent"/>
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent" Cursor="SizeWE"/>
 
-            <!-- 右側：復原／重做 + 檢視模式 + ZoomPanViewport + 鏡頭／動畫時間軸 -->
+            <!-- 右側：復原重做 + 檢視模式 + ZoomPanViewport + 鏡頭巡航／動畫時間軸 -->
             <Border Grid.Column="2" Background="#141414" BorderBrush="#333337" BorderThickness="1" CornerRadius="6">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -413,7 +438,7 @@
                                        ShowBackgroundToggle="True"
                                        AllowLeftButtonPan="True"
                                        EmptyText="把地圖資料夾、bg_x3.txt 或圖片檔直接拖到這裡"
-                                       InteractionHint="滾輪縮放｜左鍵點未鎖圖層直接拖移（鎖定層自動穿透）｜綠色 Z 軸線可直接上下拖曳"
+                                       InteractionHint="滾輪縮放｜左鍵點未鎖圖層直接拖移（鎖定／隱藏層自動穿透）｜綠色 Z 軸線可直接上下拖曳"
                                        StageLeftButtonDown="Viewport_StageLeftButtonDown"
                                        StageMouseMove="Viewport_StageMouseMove"
                                        StageLeftButtonUp="Viewport_StageLeftButtonUp"
@@ -425,7 +450,8 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="14"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
@@ -435,15 +461,18 @@
                             <Slider x:Name="SldCameraX" Grid.Column="1" Style="{StaticResource DarkSliderStyle}"
                                     Minimum="0" Maximum="2406" Value="0"
                                     ValueChanged="SldCameraX_ValueChanged"/>
-                            <TextBox x:Name="TxtCameraX" Grid.Column="2" Width="56" Margin="8,0,0,0" Padding="5,3"
+                            <TextBox x:Name="TxtCameraX" Grid.Column="2" Width="54" Margin="8,0,0,0" Padding="5,3"
                                      Text="0" b:TextBoxBehavior.SelectAllOnFocus="True"
                                      TextChanged="TxtCameraX_TextChanged"/>
+                            <Button x:Name="BtnCruiseCamera" Grid.Column="3" Content="▶ 巡航" Margin="6,0,0,0"
+                                    ToolTip="自動從最左跑到最右（在兩端停頓半秒後折返），方便一邊調「寬度(視差)」一邊看視差效果"
+                                    Click="BtnCruiseCamera_Click"/>
 
-                            <TextBlock Grid.Column="4" Text="動畫幀：" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBox x:Name="TxtAnimTick" Grid.Column="5" Width="46" Padding="5,3"
+                            <TextBlock Grid.Column="5" Text="動畫幀：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TxtAnimTick" Grid.Column="6" Width="46" Padding="5,3"
                                      Text="0" b:TextBoxBehavior.SelectAllOnFocus="True"
                                      TextChanged="TxtAnimTick_TextChanged"/>
-                            <Button x:Name="BtnPlayAnim" Grid.Column="6" Content="▶ 播放" Margin="6,0,0,0"
+                            <Button x:Name="BtnPlayAnim" Grid.Column="7" Content="▶ 播放" Margin="6,0,0,0"
                                     Click="BtnPlayAnim_Click"/>
                         </Grid>
                     </Border>
