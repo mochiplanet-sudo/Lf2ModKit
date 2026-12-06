@@ -10,8 +10,10 @@ public static class Lf2FramePatcher
         "bpoint:", "wpoint:", "bdy:", "itr:", "cpoint:", "opoint:"
     };
 
-    private static readonly Regex ClassicCenterXRegex = new(@"\bcenterx:\s*-?\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex ClassicCenterYRegex = new(@"\bcentery:\s*-?\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly string[] RemasteredHeaderOrder =
+    [
+        "pic", "state", "wait", "next", "dvx", "dvy", "dvz", "centerx", "centery"
+    ];
 
     public static string PatchFrame(string sourceText, Lf2ParsedDocument doc, Lf2Frame updatedFrame)
     {
@@ -52,6 +54,7 @@ public static class Lf2FramePatcher
 
         var headerLines = new List<string>();
         var preservedLines = new List<string>();
+        bool handledSound = false;
 
         for (int i = frame.StartLineIndex + 1; i < frame.EndLineIndex; i++)
         {
@@ -59,8 +62,23 @@ public static class Lf2FramePatcher
             string t = raw.Trim();
             if (string.IsNullOrEmpty(t)) continue;
 
-            if (t.StartsWith("sound ", StringComparison.OrdinalIgnoreCase) ||
-                t.StartsWith("//", StringComparison.Ordinal))
+            if (t.StartsWith("sound ", StringComparison.OrdinalIgnoreCase))
+            {
+                handledSound = true;
+                string[] parts = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+                string existingSound = parts.Length == 2 ? parts[1] : string.Empty;
+                if (string.Equals(existingSound, frame.Sound ?? string.Empty, StringComparison.Ordinal))
+                {
+                    preservedLines.Add(raw);
+                }
+                else if (!string.IsNullOrWhiteSpace(frame.Sound))
+                {
+                    preservedLines.Add($"   sound {frame.Sound.Trim()}");
+                }
+                continue;
+            }
+
+            if (t.StartsWith("//", StringComparison.Ordinal))
             {
                 preservedLines.Add(raw);
                 continue;
@@ -74,10 +92,14 @@ public static class Lf2FramePatcher
             headerLines.Add(t);
         }
 
+        if (!handledSound && !string.IsNullOrWhiteSpace(frame.Sound))
+        {
+            preservedLines.Add($"   sound {frame.Sound.Trim()}");
+        }
+
         string patchedHeader = PatchRemasteredHeaderLine(
             string.Join(' ', headerLines),
-            frame.CenterX,
-            frame.CenterY,
+            frame,
             header.DefaultCenterX,
             header.DefaultCenterY);
 
@@ -112,15 +134,12 @@ public static class Lf2FramePatcher
 
     private static string PatchRemasteredHeaderLine(
         string headerLine,
-        int centerX,
-        int centerY,
+        Lf2Frame frame,
         int defaultCx,
         int defaultCy)
     {
         string[] tokens = headerLine.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var outTokens = new List<string>();
-        bool insertedCx = false;
-        bool insertedCy = false;
+        var pairs = new List<(string Key, string Value)>();
 
         int i = 0;
         while (i < tokens.Length)
@@ -128,66 +147,114 @@ public static class Lf2FramePatcher
             string key = tokens[i++];
             if (i >= tokens.Length)
             {
-                outTokens.Add(key);
+                pairs.Add((key, string.Empty));
                 break;
             }
             string val = tokens[i++];
+            pairs.Add((key, val));
+        }
 
-            if (key.Equals("centerx", StringComparison.OrdinalIgnoreCase))
-            {
-                if (centerX != defaultCx)
-                {
-                    outTokens.Add("centerx");
-                    outTokens.Add(centerX.ToString(CultureInfo.InvariantCulture));
-                }
-                insertedCx = true;
-                continue;
-            }
+        UpsertRemasteredInt(pairs, "pic", frame.Pic, keepZeroIfPresent: true, insertIfMissingAndZero: true);
+        UpsertRemasteredInt(pairs, "state", frame.State, keepZeroIfPresent: true, insertIfMissingAndZero: false);
+        UpsertRemasteredInt(pairs, "wait", frame.Wait, keepZeroIfPresent: true, insertIfMissingAndZero: false);
+        UpsertRemasteredInt(pairs, "next", frame.Next, keepZeroIfPresent: true, insertIfMissingAndZero: false);
+        UpsertRemasteredInt(pairs, "dvx", frame.Dvx, keepZeroIfPresent: true, insertIfMissingAndZero: false);
+        UpsertRemasteredInt(pairs, "dvy", frame.Dvy, keepZeroIfPresent: true, insertIfMissingAndZero: false);
+        UpsertRemasteredInt(pairs, "dvz", frame.Dvz, keepZeroIfPresent: true, insertIfMissingAndZero: false);
 
-            if (key.Equals("centery", StringComparison.OrdinalIgnoreCase))
-            {
-                if (centerY != defaultCy)
-                {
-                    outTokens.Add("centery");
-                    outTokens.Add(centerY.ToString(CultureInfo.InvariantCulture));
-                }
-                insertedCy = true;
-                continue;
-            }
+        PatchRemasteredCenter(pairs, "centerx", frame.CenterX, defaultCx);
+        PatchRemasteredCenter(pairs, "centery", frame.CenterY, defaultCy);
 
-            if (key.StartsWith("hit_", StringComparison.OrdinalIgnoreCase) ||
-                key.Equals("mp", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!insertedCx && centerX != defaultCx)
-                {
-                    outTokens.Add("centerx");
-                    outTokens.Add(centerX.ToString(CultureInfo.InvariantCulture));
-                    insertedCx = true;
-                }
-                if (!insertedCy && centerY != defaultCy)
-                {
-                    outTokens.Add("centery");
-                    outTokens.Add(centerY.ToString(CultureInfo.InvariantCulture));
-                    insertedCy = true;
-                }
-            }
+        UpsertRemasteredInt(pairs, "mp", frame.Mp, keepZeroIfPresent: true, insertIfMissingAndZero: false, appendAtEnd: true);
 
+        var outTokens = new List<string>(pairs.Count * 2);
+        foreach (var (key, value) in pairs)
+        {
             outTokens.Add(key);
-            outTokens.Add(val);
+            if (!string.IsNullOrEmpty(value))
+            {
+                outTokens.Add(value);
+            }
         }
-
-        if (!insertedCx && centerX != defaultCx)
-        {
-            outTokens.Add("centerx");
-            outTokens.Add(centerX.ToString(CultureInfo.InvariantCulture));
-        }
-        if (!insertedCy && centerY != defaultCy)
-        {
-            outTokens.Add("centery");
-            outTokens.Add(centerY.ToString(CultureInfo.InvariantCulture));
-        }
-
         return string.Join(' ', outTokens);
+    }
+
+    private static void UpsertRemasteredInt(
+        List<(string Key, string Value)> pairs,
+        string key,
+        int value,
+        bool keepZeroIfPresent,
+        bool insertIfMissingAndZero,
+        bool appendAtEnd = false)
+    {
+        string strVal = value.ToString(CultureInfo.InvariantCulture);
+        int idx = pairs.FindIndex(p => p.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            if (value == 0 && !keepZeroIfPresent)
+            {
+                pairs.RemoveAt(idx);
+            }
+            else
+            {
+                pairs[idx] = (key, strVal);
+            }
+            return;
+        }
+
+        if (value == 0 && !insertIfMissingAndZero) return;
+
+        int insertIdx = appendAtEnd ? pairs.Count : FindRemasteredInsertIndex(pairs, key);
+        pairs.Insert(insertIdx, (key, strVal));
+    }
+
+    private static void PatchRemasteredCenter(
+        List<(string Key, string Value)> pairs,
+        string key,
+        int value,
+        int defaultValue)
+    {
+        int idx = pairs.FindIndex(p => p.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (value == defaultValue)
+        {
+            if (idx >= 0) pairs.RemoveAt(idx);
+            return;
+        }
+
+        string strVal = value.ToString(CultureInfo.InvariantCulture);
+        if (idx >= 0)
+        {
+            pairs[idx] = (key, strVal);
+        }
+        else
+        {
+            int insertIdx = FindRemasteredInsertIndex(pairs, key);
+            pairs.Insert(insertIdx, (key, strVal));
+        }
+    }
+
+    private static int FindRemasteredInsertIndex(List<(string Key, string Value)> pairs, string key)
+    {
+        int orderIdx = Array.FindIndex(RemasteredHeaderOrder, k => k.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (orderIdx >= 0)
+        {
+            for (int p = 0; p < pairs.Count; p++)
+            {
+                string existing = pairs[p].Key;
+                if (existing.StartsWith("hit_", StringComparison.OrdinalIgnoreCase) ||
+                    existing.Equals("mp", StringComparison.OrdinalIgnoreCase))
+                {
+                    return p;
+                }
+
+                int existingOrder = Array.FindIndex(RemasteredHeaderOrder, k => k.Equals(existing, StringComparison.OrdinalIgnoreCase));
+                if (existingOrder > orderIdx)
+                {
+                    return p;
+                }
+            }
+        }
+        return pairs.Count;
     }
 
     private static string FormatRemasteredPoint(Lf2Point pt)
@@ -203,6 +270,22 @@ public static class Lf2FramePatcher
         parts.Add(FormatCoord(pt.X));
         parts.Add("y");
         parts.Add(FormatCoord(pt.Y));
+
+        if (string.Equals(pt.Tag, "w", StringComparison.OrdinalIgnoreCase))
+        {
+            int? weaponact = pt.Weaponact ?? pt.SubValue;
+            if (weaponact.HasValue)
+            {
+                parts.Add("weaponact");
+                parts.Add(weaponact.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (pt.Cover.HasValue)
+            {
+                parts.Add("cover");
+                parts.Add(pt.Cover.Value.ToString(CultureInfo.InvariantCulture));
+            }
+        }
 
         if (pt.ExtraAttrs != null)
         {
@@ -223,10 +306,10 @@ public static class Lf2FramePatcher
         {
             "<b",
             "kind", bdy.Kind.ToString(CultureInfo.InvariantCulture),
-            "x", bdy.X.ToString(CultureInfo.InvariantCulture),
-            "y", bdy.Y.ToString(CultureInfo.InvariantCulture),
-            "w", bdy.W.ToString(CultureInfo.InvariantCulture),
-            "h", bdy.H.ToString(CultureInfo.InvariantCulture)
+            "x", FormatCoord(bdy.ExactX ?? bdy.X),
+            "y", FormatCoord(bdy.ExactY ?? bdy.Y),
+            "w", FormatCoord(bdy.ExactW ?? bdy.W),
+            "h", FormatCoord(bdy.ExactH ?? bdy.H)
         };
 
         if (bdy.ExtraAttrs != null)
@@ -248,10 +331,10 @@ public static class Lf2FramePatcher
         {
             "<i",
             "kind", itr.Kind.ToString(CultureInfo.InvariantCulture),
-            "x", itr.X.ToString(CultureInfo.InvariantCulture),
-            "y", itr.Y.ToString(CultureInfo.InvariantCulture),
-            "w", itr.W.ToString(CultureInfo.InvariantCulture),
-            "h", itr.H.ToString(CultureInfo.InvariantCulture)
+            "x", FormatCoord(itr.ExactX ?? itr.X),
+            "y", FormatCoord(itr.ExactY ?? itr.Y),
+            "w", FormatCoord(itr.ExactW ?? itr.W),
+            "h", FormatCoord(itr.ExactH ?? itr.H)
         };
 
         AppendOptionalInt(parts, "dvx", itr.Dvx);
@@ -282,6 +365,7 @@ public static class Lf2FramePatcher
         var result = new List<string> { allLines[frame.StartLineIndex] };
         var headerRawLines = new List<string>();
         var preservedLines = new List<string>();
+        bool handledSound = false;
 
         int i = frame.StartLineIndex + 1;
         while (i < frame.EndLineIndex)
@@ -295,8 +379,24 @@ public static class Lf2FramePatcher
             }
 
             if (t.StartsWith("sound:", StringComparison.OrdinalIgnoreCase) ||
-                t.StartsWith("sound ", StringComparison.OrdinalIgnoreCase) ||
-                t.StartsWith("//", StringComparison.Ordinal))
+                t.StartsWith("sound ", StringComparison.OrdinalIgnoreCase))
+            {
+                handledSound = true;
+                string[] parts = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+                string existingSound = parts.Length == 2 ? parts[1] : string.Empty;
+                if (string.Equals(existingSound, frame.Sound ?? string.Empty, StringComparison.Ordinal))
+                {
+                    preservedLines.Add(raw);
+                }
+                else if (!string.IsNullOrWhiteSpace(frame.Sound))
+                {
+                    preservedLines.Add($"   sound: {frame.Sound.Trim()}");
+                }
+                i++;
+                continue;
+            }
+
+            if (t.StartsWith("//", StringComparison.Ordinal))
             {
                 preservedLines.Add(raw);
                 i++;
@@ -319,22 +419,15 @@ public static class Lf2FramePatcher
             i++;
         }
 
-        if (headerRawLines.Count > 0)
+        if (!handledSound && !string.IsNullOrWhiteSpace(frame.Sound))
         {
-            string firstHeader = headerRawLines[0];
-            firstHeader = ClassicCenterXRegex.IsMatch(firstHeader)
-                ? ClassicCenterXRegex.Replace(firstHeader, $"centerx: {frame.CenterX}")
-                : $"{firstHeader}  centerx: {frame.CenterX}";
+            preservedLines.Add($"   sound: {frame.Sound.Trim()}");
+        }
 
-            firstHeader = ClassicCenterYRegex.IsMatch(firstHeader)
-                ? ClassicCenterYRegex.Replace(firstHeader, $"centery: {frame.CenterY}")
-                : $"{firstHeader}  centery: {frame.CenterY}";
-
-            result.Add(firstHeader);
-            for (int h = 1; h < headerRawLines.Count; h++)
-            {
-                result.Add(headerRawLines[h]);
-            }
+        PatchClassicHeaderLines(headerRawLines, frame);
+        foreach (string h in headerRawLines)
+        {
+            result.Add(h);
         }
 
         foreach (string p in preservedLines)
@@ -355,12 +448,66 @@ public static class Lf2FramePatcher
         foreach (Lf2Box bdy in frame.Bodies)
         {
             result.Add("   bdy:");
-            result.Add($"      kind: {bdy.Kind}  x: {bdy.X}  y: {bdy.Y}  w: {bdy.W}  h: {bdy.H}");
+            var parts = new List<string>
+            {
+                $"kind: {bdy.Kind}",
+                $"x: {FormatCoord(bdy.ExactX ?? bdy.X)}",
+                $"y: {FormatCoord(bdy.ExactY ?? bdy.Y)}",
+                $"w: {FormatCoord(bdy.ExactW ?? bdy.W)}",
+                $"h: {FormatCoord(bdy.ExactH ?? bdy.H)}"
+            };
+            if (bdy.ExtraAttrs != null)
+            {
+                foreach (var attr in bdy.ExtraAttrs)
+                {
+                    parts.Add($"{attr.Key}: {attr.Value}");
+                }
+            }
+            result.Add("      " + string.Join("  ", parts));
             result.Add("   bdy_end:");
         }
 
         result.Add(allLines[frame.EndLineIndex]);
         return result;
+    }
+
+    private static void PatchClassicHeaderLines(List<string> headerRawLines, Lf2Frame frame)
+    {
+        if (headerRawLines.Count == 0)
+        {
+            headerRawLines.Add($"   pic: {frame.Pic}  state: {frame.State}  wait: {frame.Wait}  next: {frame.Next}");
+        }
+
+        PatchClassicField(headerRawLines, "pic", frame.Pic, insertIfMissing: true);
+        PatchClassicField(headerRawLines, "state", frame.State, insertIfMissing: frame.State != 0);
+        PatchClassicField(headerRawLines, "wait", frame.Wait, insertIfMissing: frame.Wait != 0);
+        PatchClassicField(headerRawLines, "next", frame.Next, insertIfMissing: frame.Next != 0);
+        PatchClassicField(headerRawLines, "dvx", frame.Dvx, insertIfMissing: frame.Dvx != 0);
+        PatchClassicField(headerRawLines, "dvy", frame.Dvy, insertIfMissing: frame.Dvy != 0);
+        PatchClassicField(headerRawLines, "dvz", frame.Dvz, insertIfMissing: frame.Dvz != 0);
+        PatchClassicField(headerRawLines, "centerx", frame.CenterX, insertIfMissing: true);
+        PatchClassicField(headerRawLines, "centery", frame.CenterY, insertIfMissing: true);
+        PatchClassicField(headerRawLines, "mp", frame.Mp, insertIfMissing: frame.Mp != 0);
+    }
+
+    private static void PatchClassicField(List<string> headerRawLines, string key, int value, bool insertIfMissing)
+    {
+        var regex = new Regex($@"\b{key}:\s*-?\d+", RegexOptions.IgnoreCase);
+        string replacement = $"{key}: {value.ToString(CultureInfo.InvariantCulture)}";
+
+        for (int i = 0; i < headerRawLines.Count; i++)
+        {
+            if (regex.IsMatch(headerRawLines[i]))
+            {
+                headerRawLines[i] = regex.Replace(headerRawLines[i], replacement, 1);
+                return;
+            }
+        }
+
+        if (insertIfMissing)
+        {
+            headerRawLines[0] = $"{headerRawLines[0]}  {replacement}";
+        }
     }
 
     private static void AppendClassicPoint(List<string> outLines, Lf2Point pt)
@@ -380,6 +527,13 @@ public static class Lf2FramePatcher
         parts.Add($"x: {FormatCoord(pt.X)}");
         parts.Add($"y: {FormatCoord(pt.Y)}");
 
+        if (string.Equals(pt.Tag, "w", StringComparison.OrdinalIgnoreCase))
+        {
+            int? weaponact = pt.Weaponact ?? pt.SubValue;
+            if (weaponact.HasValue) parts.Add($"weaponact: {weaponact.Value}");
+            if (pt.Cover.HasValue) parts.Add($"cover: {pt.Cover.Value}");
+        }
+
         if (pt.ExtraAttrs != null)
         {
             foreach (var attr in pt.ExtraAttrs)
@@ -398,10 +552,10 @@ public static class Lf2FramePatcher
         var parts = new List<string>
         {
             $"kind: {itr.Kind}",
-            $"x: {itr.X}",
-            $"y: {itr.Y}",
-            $"w: {itr.W}",
-            $"h: {itr.H}"
+            $"x: {FormatCoord(itr.ExactX ?? itr.X)}",
+            $"y: {FormatCoord(itr.ExactY ?? itr.Y)}",
+            $"w: {FormatCoord(itr.ExactW ?? itr.W)}",
+            $"h: {FormatCoord(itr.ExactH ?? itr.H)}"
         };
 
         if (itr.Dvx.HasValue && itr.Dvx.Value != 0) parts.Add($"dvx: {itr.Dvx.Value}");

@@ -14,6 +14,7 @@ using Lf2ModKit.App.Modules.FrameInspector;
 using Lf2ModKit.App.Modules.BgEditor;
 using Lf2ModKit.App.Controls;
 using Lf2ModKit.App.Modules.StageEditor;
+using Lf2ModKit.App.Modules.CharacterEditor;
 
 namespace Lf2ModKit.App;
 
@@ -42,6 +43,7 @@ public partial class MainWindow : Window
         _modules.Add(new AtlasBuilderModule());
         _modules.Add(new AtlasRenumberModule());
         _modules.Add(new FrameInspectorModule());
+        _modules.Add(new CharacterEditorModule());
         _modules.Add(new BgEditorModule());
         _modules.Add(new StageEditorModule());
         _modules.Add(new SpriteBgRemoverModule());

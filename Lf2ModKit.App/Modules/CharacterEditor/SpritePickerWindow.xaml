@@ -1,0 +1,64 @@
+<Window x:Class="Lf2ModKit.App.Modules.CharacterEditor.SpritePickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="選擇圖片編號 (pic)"
+        Width="960"
+        Height="680"
+        MinWidth="600"
+        MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        Background="#1A1A1E"
+        Foreground="#E6E6E6"
+        KeyDown="Window_KeyDown">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 頂部圖集切換與顯示選項 -->
+        <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1" CornerRadius="6"
+                Padding="10,8" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="280"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="圖集分頁：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox Grid.Column="1" x:Name="CmbSheets" SelectionChanged="CmbSheets_SelectionChanged"/>
+                <TextBlock Grid.Column="2" x:Name="TxtSheetInfo" VerticalAlignment="Center" Margin="12,0"
+                           Foreground="#A6A6B0" FontFamily="Consolas" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                <CheckBox Grid.Column="3" x:Name="ChkHideEmpty" Content="隱藏空白格" IsChecked="False"
+                          VerticalAlignment="Center" Margin="0,0,14,0"
+                          Checked="Filter_Changed" Unchecked="Filter_Changed"/>
+                <CheckBox Grid.Column="4" x:Name="ChkCheckerBg" Content="棋盤格底" IsChecked="False"
+                          VerticalAlignment="Center"
+                          Checked="Filter_Changed" Unchecked="Filter_Changed"/>
+            </Grid>
+        </Border>
+
+        <!-- 圖集格線瀏覽區 -->
+        <Border Grid.Row="1" Background="#121215" BorderBrush="#333337" BorderThickness="1" CornerRadius="6" Padding="8">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                <UniformGrid x:Name="TileGrid" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            </ScrollViewer>
+        </Border>
+
+        <!-- 底部提示與關閉 -->
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" x:Name="TxtHoverInfo" VerticalAlignment="Center"
+                       Foreground="#B0B0BA" FontFamily="Consolas" FontSize="12"
+                       Text="點選任一圖片格即可套用圖片編號 (pic)，按 Esc 取消。"/>
+            <Button Grid.Column="1" Content="取消" Padding="14,5" Click="BtnCancel_Click"/>
+        </Grid>
+    </Grid>
+</Window>

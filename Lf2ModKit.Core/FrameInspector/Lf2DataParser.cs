@@ -43,7 +43,11 @@ public sealed record Lf2Box(
     int? Effect = null,
     int? Zwidth = null,
     string? Extra = null,
-    IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null
+    IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null,
+    double? ExactX = null,
+    double? ExactY = null,
+    double? ExactW = null,
+    double? ExactH = null
 );
 
 public sealed record Lf2Point(
@@ -53,7 +57,9 @@ public sealed record Lf2Point(
     int? Kind = null,
     int? SubValue = null,
     string? Label = null,
-    IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null
+    IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null,
+    int? Weaponact = null,
+    int? Cover = null
 );
 
 public sealed record Lf2Frame(
@@ -75,7 +81,8 @@ public sealed record Lf2Frame(
     IReadOnlyList<Lf2Box> Itrs,
     IReadOnlyList<Lf2Point> Points,
     int StartLineIndex = -1,
-    int EndLineIndex = -1
+    int EndLineIndex = -1,
+    IReadOnlyList<KeyValuePair<string, int>>? TransitionRefs = null
 );
 
 public sealed record Lf2ParsedDocument(
@@ -124,6 +131,11 @@ public static class Lf2DataParser
     private static readonly HashSet<string> PointCoreKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "kind", "x", "y"
+    };
+
+    private static readonly HashSet<string> WpointCoreKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kind", "x", "y", "weaponact", "cover"
     };
 
     public static Lf2ParsedDocument Parse(string text)
@@ -480,6 +492,8 @@ public static class Lf2DataParser
         int startLine,
         int endLine)
     {
+        var transitions = CollectTransitionRefs(kv, itrs, points);
+
         return new Lf2Frame(
             Id: id,
             RawName: rawName,
@@ -499,8 +513,61 @@ public static class Lf2DataParser
             Itrs: itrs,
             Points: points,
             StartLineIndex: startLine,
-            EndLineIndex: endLine
+            EndLineIndex: endLine,
+            TransitionRefs: transitions
         );
+    }
+
+    private static List<KeyValuePair<string, int>> CollectTransitionRefs(
+        Dictionary<string, List<string>> kv,
+        List<Lf2Box> itrs,
+        List<Lf2Point> points)
+    {
+        var refs = new List<KeyValuePair<string, int>>();
+        var seen = new HashSet<(string Key, int TargetId)>();
+
+        void TryAdd(string key, int val)
+        {
+            if (val <= 0 || val == 999) return;
+            if (seen.Add((key, val)))
+            {
+                refs.Add(new KeyValuePair<string, int>(key, val));
+            }
+        }
+
+        foreach (var pair in kv)
+        {
+            if (!pair.Key.StartsWith("hit_", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (pair.Value.Count > 0 &&
+                int.TryParse(pair.Value[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int target))
+            {
+                TryAdd(pair.Key, target);
+            }
+        }
+
+        void ScanExtraAttrs(IReadOnlyList<KeyValuePair<string, string>>? attrs)
+        {
+            if (attrs == null) return;
+            foreach (var attr in attrs)
+            {
+                if (!DoubleArgKeys.Contains(attr.Key)) continue;
+                string[] parts = attr.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string part in parts)
+                {
+                    if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int target))
+                    {
+                        TryAdd(attr.Key, target);
+                    }
+                }
+            }
+        }
+
+        foreach (Lf2Box itr in itrs) ScanExtraAttrs(itr.ExtraAttrs);
+        foreach (Lf2Point pt in points) ScanExtraAttrs(pt.ExtraAttrs);
+
+        return refs;
     }
 
     private static void AddParsedSubBlock(
@@ -513,20 +580,35 @@ public static class Lf2DataParser
         switch (blockType)
         {
             case "bdy":
+            {
+                double? ex = GetNullableDouble(kv, "x");
+                double? ey = GetNullableDouble(kv, "y");
+                double? ew = GetNullableDouble(kv, "w");
+                double? eh = GetNullableDouble(kv, "h");
                 bodies.Add(new Lf2Box(
                     Kind: GetInt(kv, "kind", 0),
                     X: GetInt(kv, "x", 0),
                     Y: GetInt(kv, "y", 0),
                     W: GetInt(kv, "w", 0),
                     H: GetInt(kv, "h", 0),
-                    ExtraAttrs: CollectExtraAttrs(kv, BdyCoreKeys)
+                    ExtraAttrs: CollectExtraAttrs(kv, BdyCoreKeys),
+                    ExactX: ex,
+                    ExactY: ey,
+                    ExactW: ew,
+                    ExactH: eh
                 ));
                 break;
+            }
 
             case "itr":
+            {
                 string? extra = null;
                 if (kv.TryGetValue("catchingact", out var ca))
                     extra = $"catch:{string.Join('/', ca)}";
+                double? ex = GetNullableDouble(kv, "x");
+                double? ey = GetNullableDouble(kv, "y");
+                double? ew = GetNullableDouble(kv, "w");
+                double? eh = GetNullableDouble(kv, "h");
                 itrs.Add(new Lf2Box(
                     Kind: GetInt(kv, "kind", 0),
                     X: GetInt(kv, "x", 0),
@@ -543,9 +625,14 @@ public static class Lf2DataParser
                     Effect: GetNullableInt(kv, "effect"),
                     Zwidth: GetNullableInt(kv, "zwidth"),
                     Extra: extra,
-                    ExtraAttrs: CollectExtraAttrs(kv, ItrCoreKeys)
+                    ExtraAttrs: CollectExtraAttrs(kv, ItrCoreKeys),
+                    ExactX: ex,
+                    ExactY: ey,
+                    ExactW: ew,
+                    ExactH: eh
                 ));
                 break;
+            }
 
             case "bpoint":
                 points.Add(new Lf2Point(
@@ -559,6 +646,7 @@ public static class Lf2DataParser
 
             case "wpoint":
                 int? wact = GetNullableInt(kv, "weaponact");
+                int? cover = GetNullableInt(kv, "cover");
                 points.Add(new Lf2Point(
                     Tag: "w",
                     X: GetDouble(kv, "x", 0),
@@ -566,7 +654,9 @@ public static class Lf2DataParser
                     Kind: GetInt(kv, "kind", 1),
                     SubValue: wact,
                     Label: wact.HasValue ? $"w:{wact}" : "w",
-                    ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
+                    ExtraAttrs: CollectExtraAttrs(kv, WpointCoreKeys),
+                    Weaponact: wact,
+                    Cover: cover
                 ));
                 break;
 
@@ -662,19 +752,33 @@ public static class Lf2DataParser
         return dict;
     }
 
-    private static int GetInt(Dictionary<string, List<string>> kv, string key, int fallback) =>
-        kv.TryGetValue(key, out var list) &&
-        list.Count > 0 &&
-        int.TryParse(list[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int val)
-            ? val
-            : fallback;
+    private static int GetInt(Dictionary<string, List<string>> kv, string key, int fallback)
+    {
+        if (!kv.TryGetValue(key, out var list) || list.Count == 0)
+            return fallback;
 
-    private static int? GetNullableInt(Dictionary<string, List<string>> kv, string key) =>
-        kv.TryGetValue(key, out var list) &&
-        list.Count > 0 &&
-        int.TryParse(list[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int val)
-            ? val
-            : null;
+        if (int.TryParse(list[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int intVal))
+            return intVal;
+
+        if (double.TryParse(list[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double dblVal))
+            return (int)Math.Round(dblVal, MidpointRounding.AwayFromZero);
+
+        return fallback;
+    }
+
+    private static int? GetNullableInt(Dictionary<string, List<string>> kv, string key)
+    {
+        if (!kv.TryGetValue(key, out var list) || list.Count == 0)
+            return null;
+
+        if (int.TryParse(list[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int intVal))
+            return intVal;
+
+        if (double.TryParse(list[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double dblVal))
+            return (int)Math.Round(dblVal, MidpointRounding.AwayFromZero);
+
+        return null;
+    }
 
     private static double GetDouble(Dictionary<string, List<string>> kv, string key, double fallback) =>
         kv.TryGetValue(key, out var list) &&
@@ -682,4 +786,11 @@ public static class Lf2DataParser
         double.TryParse(list[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double val)
             ? val
             : fallback;
+
+    private static double? GetNullableDouble(Dictionary<string, List<string>> kv, string key) =>
+        kv.TryGetValue(key, out var list) &&
+        list.Count > 0 &&
+        double.TryParse(list[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double val)
+            ? val
+            : null;
 }
