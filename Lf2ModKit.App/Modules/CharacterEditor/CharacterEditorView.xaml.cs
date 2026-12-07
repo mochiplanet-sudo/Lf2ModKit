@@ -49,6 +49,13 @@ public partial class CharacterEditorView : UserControl
         public Visibility ImageVisibility => Thumbnail != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private sealed class BatchTargetCheckEntry
+    {
+        public int FrameIndex { get; init; }
+        public string Label { get; init; } = string.Empty;
+        public bool IsSelected { get; set; }
+    }
+
     private readonly Lf2SpriteSheetService _spriteService = new();
     private readonly ExternalOverlayAssetService _overlayAssetService = new();
     private readonly FrameEditSession _session = new();
@@ -57,6 +64,7 @@ public partial class CharacterEditorView : UserControl
     private readonly Dictionary<(string TxtPath, string? RootDir, int FrameId), BitmapImage?> _weaponBitmapCache = new();
     private readonly Dictionary<int, SheetPreviewGroup> _sheetPickerCache = new();
     private readonly List<WeaponCatalogItem> _weaponCatalog = new();
+    private readonly List<FrameClipboardItem> _frameClipboard = new();
     private readonly Stack<int> _navHistory = new();
 
     private ExternalOverlayAsset? _sampleWeaponAsset;
@@ -106,8 +114,14 @@ public partial class CharacterEditorView : UserControl
 
     private void UserControl_Unloaded(object sender, RoutedEventArgs e)
     {
-        PopupIncomingSources.IsOpen = false;
+        CloseAllPopups();
         StopPlayback();
+    }
+
+    private void CloseAllPopups()
+    {
+        PopupIncomingSources.IsOpen = false;
+        PopupBatchApply.IsOpen = false;
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
@@ -149,12 +163,45 @@ public partial class CharacterEditorView : UserControl
                 return;
             }
 
+            if (!isEditableTextBox && ListFrames.IsKeyboardFocusWithin)
+            {
+                if (e.Key == Key.C)
+                {
+                    CopySelectedFrames();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == Key.X)
+                {
+                    CutSelectedFrames();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == Key.V)
+                {
+                    PasteFrames();
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (!isEditableTextBox && e.Key == Key.D)
             {
                 DuplicateSelectedTarget(mirror: false);
                 e.Handled = true;
                 return;
             }
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            CloseAllPopups();
+            _stage.ToolMode = CanvasToolMode.SelectAndEdit;
+            UpdateToolModeVisuals();
+            Viewport.SetViewportCursor(null);
+            Focus();
+            e.Handled = true;
+            return;
         }
 
         if (isEditableTextBox) return;
@@ -173,17 +220,6 @@ public partial class CharacterEditorView : UserControl
             return;
         }
 
-        if (e.Key == Key.Escape)
-        {
-            PopupIncomingSources.IsOpen = false;
-            _stage.ToolMode = CanvasToolMode.SelectAndEdit;
-            UpdateToolModeVisuals();
-            Viewport.SetViewportCursor(null);
-            Focus();
-            e.Handled = true;
-            return;
-        }
-
         if (e.Key == Key.Space)
         {
             TogglePlayback();
@@ -193,7 +229,10 @@ public partial class CharacterEditorView : UserControl
 
         if (e.Key == Key.Delete)
         {
-            DeleteSelectedTarget();
+            if (ListFrames.IsKeyboardFocusWithin)
+                DeleteSelectedFrames();
+            else
+                DeleteSelectedTarget();
             e.Handled = true;
             return;
         }
@@ -290,6 +329,14 @@ public partial class CharacterEditorView : UserControl
         RefreshOnionSkinOnly();
     }
 
+    private void AnchorOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitialized) return;
+        SyncStageLayerFlags();
+        _stage.RefreshAnchorMode();
+        _stage.FitView(includeOverlayBounds: true);
+    }
+
     private void WeaponOption_Changed(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
@@ -304,6 +351,7 @@ public partial class CharacterEditorView : UserControl
         _stage.ShowPoints = ChkShowPoints.IsChecked == true;
         _stage.ShowLabels = ChkShowLabels.IsChecked == true;
         _stage.ShowOnionSkin = ChkOnionSkin.IsChecked == true;
+        _stage.AnchorToCenter = ChkAnchorCenter.IsChecked == true;
     }
 
     private void BtnReloadImages_Click(object sender, RoutedEventArgs e)
@@ -580,7 +628,7 @@ public partial class CharacterEditorView : UserControl
         bool preserveViewState = false,
         int? targetFrameId = null)
     {
-        PopupIncomingSources.IsOpen = false;
+        CloseAllPopups();
         StopPlayback();
 
         if (!_session.LoadFromFile(filePath, _spriteService, out string? error) || _session.Document == null)
@@ -591,7 +639,6 @@ public partial class CharacterEditorView : UserControl
 
         _sheetPickerCache.Clear();
         _navHistory.Clear();
-        UpdateSessionUiState();
 
         int selectIdx = 0;
         if (targetFrameId.HasValue)
@@ -606,6 +653,7 @@ public partial class CharacterEditorView : UserControl
             ListFrames.ScrollIntoView(ListFrames.SelectedItem);
         }
 
+        UpdateSessionUiState();
         RefreshEditTargetList(new EditTargetRef(EditTargetKind.Frame, 0));
 
         if (!preserveViewState)
@@ -624,7 +672,7 @@ public partial class CharacterEditorView : UserControl
         string? imgWarning = RenderCurrentFrame();
         if (!preserveViewState)
         {
-            _stage.FitView(includeOverlayBounds: false);
+            _stage.FitView(includeOverlayBounds: true);
         }
 
         Lf2ParsedDocument doc = _session.Document;
@@ -737,9 +785,359 @@ public partial class CharacterEditorView : UserControl
             TxtFilePath.Text = _session.IsDirty ? $"*[已修改] {shortPath}" : shortPath;
             TxtFilePath.ToolTip = _session.LoadedTxtPath;
         }
+
+        int selCount = ListFrames.SelectedItems.Count;
+        int effectiveCount = Math.Max(selCount, ListFrames.SelectedIndex >= 0 ? 1 : 0);
+        bool hasDoc = _session.Document != null && effectiveCount > 0;
+        int totalFrames = _session.Document?.Frames.Count ?? 0;
+
         BtnUndo.IsEnabled = _session.CanUndo;
         BtnRedo.IsEnabled = _session.CanRedo;
-        BtnNavBack.IsEnabled = _session.Document != null;
+        BtnNavBack.IsEnabled = hasDoc;
+        BtnBatchApply.IsEnabled = hasDoc && totalFrames > 1;
+
+        BtnCopyFrames.IsEnabled = hasDoc;
+        BtnCutFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
+        BtnPasteFrames.IsEnabled = _session.Document != null && _frameClipboard.Count > 0;
+        BtnDeleteFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
+    }
+
+    // === 影格清單 複製 / 剪下 / 貼上 / 刪除 ===
+
+    private List<int> GetSelectedFrameIndices()
+    {
+        var indices = new List<int>();
+        if (ListFrames.ItemsSource is List<FrameListEntry> entries)
+        {
+            foreach (object obj in ListFrames.SelectedItems)
+            {
+                if (obj is FrameListEntry entry)
+                {
+                    int idx = entries.IndexOf(entry);
+                    if (idx >= 0) indices.Add(idx);
+                }
+            }
+        }
+
+        if (indices.Count == 0 && ListFrames.SelectedIndex >= 0)
+        {
+            indices.Add(ListFrames.SelectedIndex);
+        }
+
+        indices.Sort();
+        return indices;
+    }
+
+    private void BtnCopyFrames_Click(object sender, RoutedEventArgs e) => CopySelectedFrames();
+    private void BtnCutFrames_Click(object sender, RoutedEventArgs e) => CutSelectedFrames();
+    private void BtnPasteFrames_Click(object sender, RoutedEventArgs e) => PasteFrames();
+    private void BtnDeleteFrames_Click(object sender, RoutedEventArgs e) => DeleteSelectedFrames();
+
+    private void CopySelectedFrames()
+    {
+        if (_session.Document == null) return;
+        List<int> indices = GetSelectedFrameIndices();
+        if (indices.Count == 0) return;
+
+        IReadOnlyList<FrameClipboardItem> items = _session.ExtractClipboardItems(indices);
+        if (items.Count == 0) return;
+
+        _frameClipboard.Clear();
+        _frameClipboard.AddRange(items);
+        UpdateSessionUiState();
+        SetStatusSuccess($"已複製 {items.Count} 個影格（{FormatFrameIdList(items.Select(x => x.OriginalId))}），點選目標位置後按「貼上」或 Ctrl+V。");
+    }
+
+    private void CutSelectedFrames()
+    {
+        if (_session.Document == null) return;
+        StopPlayback();
+        CloseAllPopups();
+
+        List<int> indices = GetSelectedFrameIndices();
+        if (indices.Count == 0) return;
+
+        if (indices.Count >= _session.Document.Frames.Count)
+        {
+            SetStatusWarning("不能剪下全部影格，檔案中至少必須保留 1 個影格。");
+            return;
+        }
+
+        IReadOnlyList<FrameClipboardItem> items = _session.ExtractClipboardItems(indices);
+        if (items.Count == 0) return;
+
+        if (!_session.DeleteFrames(indices, out int nextIdx, out int deletedCount, out string? error))
+        {
+            SetStatusError(error ?? "剪下影格失敗。");
+            return;
+        }
+
+        _frameClipboard.Clear();
+        _frameClipboard.AddRange(items);
+
+        PopulateFrameList(nextIdx);
+        if (ListFrames.SelectedItem != null)
+        {
+            ListFrames.ScrollIntoView(ListFrames.SelectedItem);
+        }
+
+        UpdateSessionUiState();
+        RefreshEditTargetList(new EditTargetRef(EditTargetKind.Frame, 0));
+        RenderCurrentFrame();
+        SetStatusSuccess($"已剪下 {deletedCount} 個影格，點選目標影格後按「貼上」即可搬移至其後方。");
+    }
+
+    private void PasteFrames()
+    {
+        if (_session.Document == null) return;
+        if (_frameClipboard.Count == 0)
+        {
+            SetStatusWarning("剪貼簿中沒有可貼上的影格。");
+            return;
+        }
+
+        StopPlayback();
+        CloseAllPopups();
+
+        List<int> selected = GetSelectedFrameIndices();
+        int anchorIdx = selected.Count > 0 ? selected[^1] : (_session.Document.Frames.Count - 1);
+
+        if (!_session.PasteFramesAfter(anchorIdx, _frameClipboard, out IReadOnlyList<int> pastedIndices, out IReadOnlyList<int> pastedIds, out string? error))
+        {
+            SetStatusError(error ?? "貼上影格失敗。");
+            return;
+        }
+
+        PopulateFrameList(pastedIndices[0]);
+
+        if (pastedIndices.Count > 1 && ListFrames.ItemsSource is List<FrameListEntry> entries)
+        {
+            _suppressListSelection = true;
+            ListFrames.SelectedItems.Clear();
+            foreach (int pidx in pastedIndices)
+            {
+                if (pidx >= 0 && pidx < entries.Count)
+                {
+                    ListFrames.SelectedItems.Add(entries[pidx]);
+                }
+            }
+            _suppressListSelection = false;
+        }
+
+        if (ListFrames.SelectedItem != null)
+        {
+            ListFrames.ScrollIntoView(ListFrames.SelectedItem);
+        }
+
+        UpdateSessionUiState();
+        RefreshEditTargetList(new EditTargetRef(EditTargetKind.Frame, 0));
+        RenderCurrentFrame();
+        SetStatusSuccess($"已貼上 {pastedIds.Count} 個影格（{FormatFrameIdList(pastedIds)}）。");
+    }
+
+    private void DeleteSelectedFrames()
+    {
+        if (_session.Document == null) return;
+        StopPlayback();
+        CloseAllPopups();
+
+        List<int> indices = GetSelectedFrameIndices();
+        if (indices.Count == 0) return;
+
+        if (indices.Count >= _session.Document.Frames.Count)
+        {
+            SetStatusWarning("不能刪除全部影格，檔案中至少必須保留 1 個影格。");
+            return;
+        }
+
+        string confirmText;
+        if (indices.Count == 1)
+        {
+            int curIdx = indices[0];
+            Lf2Frame cur = _session.Document.Frames[curIdx];
+            var refs = _session.FindIncomingSourcesInDocument(curIdx)
+                .Where(s => !s.IsSequentialFallback)
+                .Take(4)
+                .Select(s => $"f{s.FrameId} ({s.TriggerKey})")
+                .ToList();
+
+            string refHint = refs.Count > 0
+                ? $"\n\n注意：目前仍有 {string.Join("、", refs)} 指向這格。"
+                : string.Empty;
+
+            confirmText = $"確定要刪除影格 f{cur.Id} [{cur.DisplayName}] 嗎？（可用 Ctrl+Z 復原）{refHint}";
+        }
+        else
+        {
+            var idList = indices.Select(i => _session.Document.Frames[i].Id);
+            confirmText = $"確定要刪除選取的 {indices.Count} 個影格（{FormatFrameIdList(idList)}）嗎？（可用 Ctrl+Z 復原）";
+        }
+
+        if (MessageBox.Show(confirmText, "確認刪除影格", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        if (!_session.DeleteFrames(indices, out int nextIdx, out int deletedCount, out string? error))
+        {
+            SetStatusError(error ?? "刪除影格失敗。");
+            return;
+        }
+
+        PopulateFrameList(nextIdx);
+        if (ListFrames.SelectedItem != null)
+        {
+            ListFrames.ScrollIntoView(ListFrames.SelectedItem);
+        }
+
+        UpdateSessionUiState();
+        RefreshEditTargetList(new EditTargetRef(EditTargetKind.Frame, 0));
+        RenderCurrentFrame();
+        SetStatusSuccess($"已刪除 {deletedCount} 個影格（可用 Ctrl+Z 復原）。");
+    }
+
+    private static string FormatFrameIdList(IEnumerable<int> ids)
+    {
+        var list = ids.ToList();
+        if (list.Count <= 5)
+            return string.Join(", ", list.Select(id => $"f{id}"));
+        return $"{string.Join(", ", list.Take(4).Select(id => $"f{id}"))} … 共 {list.Count} 格";
+    }
+
+    // === 批次套用 ===
+
+    private void BtnBatchApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
+        CloseAllPopups();
+        StopPlayback();
+
+        Lf2Frame cur = _session.Document.Frames[ListFrames.SelectedIndex];
+        TxtBatchSourceInfo.Text = $"以 f{cur.Id} [{cur.DisplayName}] (圖:{cur.Pic}) 為範本";
+        RefreshBatchTargetList();
+        PopupBatchApply.IsOpen = true;
+    }
+
+    private void BatchScope_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitialized || !PopupBatchApply.IsOpen) return;
+        RefreshBatchTargetList();
+    }
+
+    private void RefreshBatchTargetList()
+    {
+        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
+
+        int curIdx = ListFrames.SelectedIndex;
+        BatchApplyScope scope = RbBatchSamePic.IsChecked == true
+            ? BatchApplyScope.SamePic
+            : (RbBatchContiguous.IsChecked == true ? BatchApplyScope.ContiguousAction : BatchApplyScope.AllFrames);
+
+        IReadOnlyList<int> indices = _session.GetBatchCandidateIndices(curIdx, scope);
+        var items = new List<BatchTargetCheckEntry>(indices.Count);
+
+        foreach (int idx in indices)
+        {
+            Lf2Frame f = _session.Document.Frames[idx];
+            string holdGroup = FrameEditSession.ClassifyFrameWeaponHoldGroup(f);
+            string tag = holdGroup switch
+            {
+                "Heavy" => " [重]",
+                "Drink" => " [飲]",
+                _ => string.Empty
+            };
+
+            items.Add(new BatchTargetCheckEntry
+            {
+                FrameIndex = idx,
+                Label = $"{f.Id,3} {f.DisplayName} (p:{f.Pic}){tag}",
+                IsSelected = true
+            });
+        }
+
+        ListBatchTargets.ItemsSource = items;
+        UpdateBatchCountHint();
+    }
+
+    private void BatchTargetCheck_Click(object sender, RoutedEventArgs e) => UpdateBatchCountHint();
+
+    private void BtnBatchSelectAll_Click(object sender, RoutedEventArgs e) => SetAllBatchTargets(true);
+    private void BtnBatchUnselectAll_Click(object sender, RoutedEventArgs e) => SetAllBatchTargets(false);
+
+    private void SetAllBatchTargets(bool selected)
+    {
+        if (ListBatchTargets.ItemsSource is not List<BatchTargetCheckEntry> items) return;
+        foreach (BatchTargetCheckEntry item in items)
+        {
+            item.IsSelected = selected;
+        }
+        ListBatchTargets.Items.Refresh();
+        UpdateBatchCountHint();
+    }
+
+    private void UpdateBatchCountHint()
+    {
+        if (ListBatchTargets.ItemsSource is not List<BatchTargetCheckEntry> items)
+        {
+            TxtBatchCountHint.Text = "目標影格：0 格";
+            return;
+        }
+        int checkedCount = items.Count(x => x.IsSelected);
+        TxtBatchCountHint.Text = $"已勾選 {checkedCount} / {items.Count} 格";
+    }
+
+    private void BtnCancelBatchApply_Click(object sender, RoutedEventArgs e)
+    {
+        PopupBatchApply.IsOpen = false;
+    }
+
+    private void BtnConfirmBatchApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
+
+        var options = new BatchApplyOptions(
+            ApplyCenter: ChkBatchCenter.IsChecked == true,
+            ApplyBodies: ChkBatchBodies.IsChecked == true,
+            ApplyBloodPoints: ChkBatchBloodPoints.IsChecked == true,
+            ApplyWeaponPoints: ChkBatchWeaponPoints.IsChecked == true,
+            FilterWeaponPointsByCategory: ChkBatchFilterWpoint.IsChecked == true,
+            ApplyWait: ChkBatchWait.IsChecked == true);
+
+        if (!options.ApplyCenter && !options.ApplyBodies && !options.ApplyBloodPoints &&
+            !options.ApplyWeaponPoints && !options.ApplyWait)
+        {
+            SetStatusWarning("請至少勾選一項要套用的屬性。");
+            return;
+        }
+
+        var selectedIndices = (ListBatchTargets.ItemsSource as List<BatchTargetCheckEntry>)?
+            .Where(x => x.IsSelected)
+            .Select(x => x.FrameIndex)
+            .ToList() ?? [];
+
+        if (selectedIndices.Count == 0)
+        {
+            SetStatusWarning("請至少勾選一個目標影格。");
+            return;
+        }
+
+        int curIdx = ListFrames.SelectedIndex;
+        EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
+
+        if (!_session.ApplyBatchFromFrame(curIdx, selectedIndices, options, out int updatedCount, out int skippedWpointCount, out string? error))
+        {
+            SetStatusWarning(error ?? "沒有可套用的變更。");
+            return;
+        }
+
+        PopupBatchApply.IsOpen = false;
+        PopulateFrameList(curIdx);
+        UpdateSessionUiState();
+        RefreshEditTargetList(curSel);
+        RenderCurrentFrame();
+
+        string skipNote = skippedWpointCount > 0
+            ? $"（另有 {skippedWpointCount} 格因持武類型不同已保留原持武點）"
+            : string.Empty;
+        SetStatusSuccess($"已批次套用至 {updatedCount} 個影格{skipNote}。");
     }
 
     // === 影格導覽、手動 Next 追蹤與多來源退回 ===
@@ -748,7 +1146,7 @@ public partial class CharacterEditorView : UserControl
     {
         if (!_isInitialized || _suppressListSelection) return;
 
-        PopupIncomingSources.IsOpen = false;
+        CloseAllPopups();
         if (!_isProgrammaticNav && (_playTimer == null || !_playTimer.IsEnabled) && _navHistory.Count > 0)
         {
             _navHistory.Clear();
@@ -756,6 +1154,7 @@ public partial class CharacterEditorView : UserControl
 
         EditTargetRef? prevTarget = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
         RefreshEditTargetList(prevTarget);
+        UpdateSessionUiState();
         string? imgWarning = RenderCurrentFrame();
         if (imgWarning != null)
         {
@@ -882,19 +1281,6 @@ public partial class CharacterEditorView : UserControl
         FollowTargetFrameId(cur, cur.Next, allowSequentialFallback: true);
     }
 
-    private void BtnJumpToNextField_Click(object sender, RoutedEventArgs e)
-    {
-        Lf2Frame? cur = _session.GetFrame(ListFrames.SelectedIndex);
-        if (cur == null || _session.Document == null) return;
-
-        StopPlayback();
-        int nextVal = int.TryParse(TxtFrameNext.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
-            ? parsed
-            : cur.Next;
-
-        FollowTargetFrameId(cur, nextVal, allowSequentialFallback: false);
-    }
-
     private void FollowTargetFrameId(Lf2Frame cur, int nextId, bool allowSequentialFallback)
     {
         if (_session.Document == null) return;
@@ -979,6 +1365,7 @@ public partial class CharacterEditorView : UserControl
             return;
         }
 
+        CloseAllPopups();
         int curIdx = Math.Max(0, ListFrames.SelectedIndex);
         Lf2Frame? cur = _session.GetFrame(curIdx);
         if (cur == null) return;
@@ -987,7 +1374,6 @@ public partial class CharacterEditorView : UserControl
 
         if (ChkPlaySequential.IsChecked != true)
         {
-            // 移動循環狀態 (walking / running) 每格常標為 next:999；其餘動作只要目前格就是 999 就視為結尾不播放
             bool isLocomotionMultiFrame = (cur.State is 1 or 2) &&
                 ((curIdx > 0 && IsSameActionSequential(_session.Document.Frames[curIdx - 1], cur)) ||
                  (curIdx + 1 < _session.Document.Frames.Count && IsSameActionSequential(cur, _session.Document.Frames[curIdx + 1])));
@@ -1047,7 +1433,6 @@ public partial class CharacterEditorView : UserControl
         int idx = curIdx;
         var visited = new HashSet<int> { idx };
 
-        // 若使用者剛透過「跟隨 Next ▶」跳到目前這格，優先沿來時紀錄往回追一格，精準鎖定所選分支
         if (_navHistory.Count > 0)
         {
             foreach (int histId in _navHistory)
@@ -1069,7 +1454,6 @@ public partial class CharacterEditorView : UserControl
             }
         }
 
-        // 繼續在文件內往回尋找 next 或同動作順延的起點（不跨 hit_* / 抓人跳轉，也不跨回迴圈尾端）
         for (int step = 0; step < 64; step++)
         {
             IReadOnlyList<IncomingFrameSource> sources = _session.FindIncomingSourcesInDocument(idx);
@@ -1375,6 +1759,7 @@ public partial class CharacterEditorView : UserControl
             {
                 case EditTargetKind.Frame:
                     PanelFrameProps.Visibility = Visibility.Visible;
+                    TxtFrameName.Text = f.RawName;
                     TxtFramePic.Text = f.Pic.ToString(CultureInfo.InvariantCulture);
                     TxtFrameState.Text = f.State.ToString(CultureInfo.InvariantCulture);
                     TxtFrameWait.Text = f.Wait.ToString(CultureInfo.InvariantCulture);
@@ -1501,7 +1886,7 @@ public partial class CharacterEditorView : UserControl
         }
     }
 
-    // === Inspector 欄位回寫（純輸入，支援小數） ===
+    // === Inspector 欄位回寫（純輸入，支援小數與影格命名） ===
 
     private void FrameField_KeyDown(object sender, KeyEventArgs e)
     {
@@ -1541,11 +1926,15 @@ public partial class CharacterEditorView : UserControl
         pic = Math.Max(0, pic);
         wait = Math.Max(0, wait);
         string? newSound = string.IsNullOrWhiteSpace(TxtFrameSound.Text) ? null : TxtFrameSound.Text.Trim();
+        string newRawName = string.IsNullOrWhiteSpace(TxtFrameName.Text)
+            ? "-"
+            : string.Join('_', TxtFrameName.Text.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
+        bool nameChanged = !string.Equals(f.RawName, newRawName, StringComparison.Ordinal);
         bool picChanged = f.Pic != pic;
         bool centerChanged = f.CenterX != cx || f.CenterY != cy;
 
-        if (!picChanged && !centerChanged &&
+        if (!nameChanged && !picChanged && !centerChanged &&
             f.State == state && f.Wait == wait && f.Next == next &&
             f.Dvx == dvx && f.Dvy == dvy && f.Dvz == dvz &&
             f.Mp == mp && string.Equals(f.Sound, newSound, StringComparison.Ordinal))
@@ -1556,6 +1945,7 @@ public partial class CharacterEditorView : UserControl
         StopPlayback();
         Lf2Frame updated = f with
         {
+            RawName = newRawName,
             Pic = pic,
             State = state,
             Wait = wait,
@@ -1577,7 +1967,11 @@ public partial class CharacterEditorView : UserControl
             reloadMainSprite: picChanged,
             refreshOnion: centerChanged);
 
-        if (picChanged)
+        if (nameChanged)
+        {
+            PopulateFrameList(ListFrames.SelectedIndex);
+        }
+        else if (picChanged)
         {
             RefreshCurrentFrameListEntry();
         }
@@ -1963,8 +2357,9 @@ public partial class CharacterEditorView : UserControl
     private void PerformUndo()
     {
         if (!_session.CanUndo) return;
+        CloseAllPopups();
         StopPlayback();
-        int curFrameIdx = Math.Max(0, ListFrames.SelectedIndex);
+        int curFrameIdx = Math.Clamp(ListFrames.SelectedIndex, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
         EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
 
         if (!_session.Undo(out string? err))
@@ -1973,8 +2368,9 @@ public partial class CharacterEditorView : UserControl
             return;
         }
 
+        int clampedIdx = Math.Clamp(curFrameIdx, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
+        PopulateFrameList(clampedIdx);
         UpdateSessionUiState();
-        PopulateFrameList(curFrameIdx);
         RefreshEditTargetList(curSel);
         RenderCurrentFrame();
         SetStatusSuccess("已復原上一步操作。");
@@ -1983,8 +2379,9 @@ public partial class CharacterEditorView : UserControl
     private void PerformRedo()
     {
         if (!_session.CanRedo) return;
+        CloseAllPopups();
         StopPlayback();
-        int curFrameIdx = Math.Max(0, ListFrames.SelectedIndex);
+        int curFrameIdx = Math.Clamp(ListFrames.SelectedIndex, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
         EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
 
         if (!_session.Redo(out string? err))
@@ -1993,8 +2390,9 @@ public partial class CharacterEditorView : UserControl
             return;
         }
 
+        int clampedIdx = Math.Clamp(curFrameIdx, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
+        PopulateFrameList(clampedIdx);
         UpdateSessionUiState();
-        PopulateFrameList(curFrameIdx);
         RefreshEditTargetList(curSel);
         RenderCurrentFrame();
         SetStatusSuccess("已重做上一步操作。");

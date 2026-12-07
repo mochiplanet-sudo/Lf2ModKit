@@ -30,6 +30,7 @@ public sealed record StageExternalSprite(
 public sealed class FrameStageController
 {
     private static readonly Brush BorderGridBrush = CreateFrozenBrush(0x33, 0x33, 0x3D);
+    private static readonly Brush WorldOriginAxisBrush = CreateFrozenAlphaBrush(0x55, 0xFF, 0xFF, 0xFF);
     private static readonly Brush CenterLineBrush = CreateFrozenBrush(0x69, 0xF0, 0xAE);
     private static readonly Brush BdyStrokeBrush = CreateFrozenBrush(0x4F, 0xC3, 0xF7);
     private static readonly Brush BdyFillBrush = CreateFrozenAlphaBrush(0x28, 0x4F, 0xC3, 0xF7);
@@ -61,6 +62,8 @@ public sealed class FrameStageController
 
     private readonly ZoomPanViewport _viewport;
     private readonly Canvas _stageCanvas = new() { IsHitTestVisible = false, ClipToBounds = false };
+    private readonly Canvas _worldOriginCanvas = new() { IsHitTestVisible = false, ClipToBounds = false };
+    private readonly Canvas _contentCanvas = new() { IsHitTestVisible = false, ClipToBounds = false };
     private readonly Image _onionImage = new() { Stretch = Stretch.Fill, IsHitTestVisible = false, Opacity = 0.28 };
     private readonly Image _mainImage = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
     private readonly Canvas _overlayCanvas = new() { IsHitTestVisible = false, ClipToBounds = false };
@@ -71,6 +74,8 @@ public sealed class FrameStageController
     private int _hostW = 90;
     private int _hostH = 90;
     private double _drawScale = 1.0;
+    private double _contentOffsetX;
+    private double _contentOffsetY;
     private EditTargetRef? _selectedTarget;
 
     private DragOperation _dragOp = DragOperation.None;
@@ -95,13 +100,19 @@ public sealed class FrameStageController
         RenderOptions.SetBitmapScalingMode(_onionImage, BitmapScalingMode.NearestNeighbor);
         RenderOptions.SetBitmapScalingMode(_mainImage, BitmapScalingMode.NearestNeighbor);
 
+        Panel.SetZIndex(_worldOriginCanvas, -3);
+        Panel.SetZIndex(_contentCanvas, 0);
+
         Panel.SetZIndex(_onionImage, -2);
         Panel.SetZIndex(_mainImage, 1);
         Panel.SetZIndex(_overlayCanvas, 3);
 
-        _stageCanvas.Children.Add(_onionImage);
-        _stageCanvas.Children.Add(_mainImage);
-        _stageCanvas.Children.Add(_overlayCanvas);
+        _contentCanvas.Children.Add(_onionImage);
+        _contentCanvas.Children.Add(_mainImage);
+        _contentCanvas.Children.Add(_overlayCanvas);
+
+        _stageCanvas.Children.Add(_worldOriginCanvas);
+        _stageCanvas.Children.Add(_contentCanvas);
         _viewport.OverlayContent = _stageCanvas;
 
         _viewport.StageLeftButtonDown += OnStageLeftButtonDown;
@@ -117,6 +128,7 @@ public sealed class FrameStageController
     public bool ShowPoints { get; set; } = true;
     public bool ShowLabels { get; set; } = true;
     public bool ShowOnionSkin { get; set; }
+    public bool AnchorToCenter { get; set; } = true;
     public CanvasToolMode ToolMode { get; set; } = CanvasToolMode.SelectAndEdit;
     public bool IsDragging => _dragOp != DragOperation.None;
 
@@ -145,11 +157,14 @@ public sealed class FrameStageController
     {
         _currentFrame = null;
         _selectedTarget = null;
+        _contentOffsetX = 0;
+        _contentOffsetY = 0;
         _mainImage.Source = null;
         _onionImage.Source = null;
         _onionImage.Visibility = Visibility.Collapsed;
         ClearExternalOverlays();
         _overlayCanvas.Children.Clear();
+        _worldOriginCanvas.Children.Clear();
         _viewport.SetStageSize(0, 0);
         StageCursorMoved?.Invoke(0, 0, false);
     }
@@ -176,6 +191,8 @@ public sealed class FrameStageController
 
         _stageCanvas.Width = _hostW;
         _stageCanvas.Height = _hostH;
+        _contentCanvas.Width = _hostW;
+        _contentCanvas.Height = _hostH;
 
         _mainImage.Source = mainBitmap;
         _mainImage.Width = _hostW;
@@ -188,6 +205,7 @@ public sealed class FrameStageController
         Canvas.SetLeft(_overlayCanvas, 0);
         Canvas.SetTop(_overlayCanvas, 0);
 
+        UpdateAnchorOffset();
         UpdateOnionSkin(onionBitmap, onionFrame, onionScale, onionPixelW, onionPixelH);
         SetExternalOverlays(externalSprites);
 
@@ -199,7 +217,70 @@ public sealed class FrameStageController
     {
         _currentFrame = frame;
         _selectedTarget = selectedTarget;
+        if (_dragOp != DragOperation.MoveCenter)
+        {
+            UpdateAnchorOffset();
+        }
         RedrawVectorOverlay();
+    }
+
+    public void RefreshAnchorMode()
+    {
+        UpdateAnchorOffset();
+        RedrawVectorOverlay();
+    }
+
+    private void UpdateAnchorOffset()
+    {
+        if (AnchorToCenter && _currentFrame != null)
+        {
+            _contentOffsetX = (_hostW / 2.0) - (_currentFrame.CenterX * _drawScale);
+            _contentOffsetY = (_hostH / 2.0) - (_currentFrame.CenterY * _drawScale);
+        }
+        else
+        {
+            _contentOffsetX = 0;
+            _contentOffsetY = 0;
+        }
+
+        Canvas.SetLeft(_contentCanvas, _contentOffsetX);
+        Canvas.SetTop(_contentCanvas, _contentOffsetY);
+        DrawWorldOriginCrosshair();
+    }
+
+    private void DrawWorldOriginCrosshair()
+    {
+        _worldOriginCanvas.Children.Clear();
+        if (!AnchorToCenter || _currentFrame == null) return;
+
+        double ox = _hostW / 2.0;
+        double oy = _hostH / 2.0;
+        double stroke = Math.Max(1.0, _drawScale * 0.5);
+
+        var hGround = new Line
+        {
+            X1 = -_hostW,
+            Y1 = oy,
+            X2 = _hostW * 2.0,
+            Y2 = oy,
+            Stroke = WorldOriginAxisBrush,
+            StrokeThickness = stroke,
+            StrokeDashArray = new DoubleCollection { 6, 4 }
+        };
+
+        var vAxis = new Line
+        {
+            X1 = ox,
+            Y1 = -_hostH,
+            X2 = ox,
+            Y2 = _hostH * 2.0,
+            Stroke = WorldOriginAxisBrush,
+            StrokeThickness = stroke,
+            StrokeDashArray = new DoubleCollection { 6, 4 }
+        };
+
+        _worldOriginCanvas.Children.Add(hGround);
+        _worldOriginCanvas.Children.Add(vAxis);
     }
 
     public void UpdateOnionSkin(
@@ -264,7 +345,7 @@ public sealed class FrameStageController
             Canvas.SetTop(img, p.StageTop);
             Panel.SetZIndex(img, p.ZOrder >= 0 ? 2 : 0);
 
-            _stageCanvas.Children.Add(img);
+            _contentCanvas.Children.Add(img);
             _externalImages.Add(img);
             _activePlacements.Add(p);
         }
@@ -274,7 +355,7 @@ public sealed class FrameStageController
     {
         foreach (Image img in _externalImages)
         {
-            _stageCanvas.Children.Remove(img);
+            _contentCanvas.Children.Remove(img);
         }
         _externalImages.Clear();
         _activePlacements.Clear();
@@ -282,18 +363,18 @@ public sealed class FrameStageController
 
     public void FitView(bool includeOverlayBounds)
     {
-        if (!includeOverlayBounds)
+        if (!includeOverlayBounds && !AnchorToCenter)
         {
             _viewport.FitToView(padding: 28.0);
             return;
         }
 
-        double minX = 0;
-        double minY = 0;
-        double maxX = _hostW;
-        double maxY = _hostH;
+        double minX = _contentOffsetX;
+        double minY = _contentOffsetY;
+        double maxX = _contentOffsetX + _hostW;
+        double maxY = _contentOffsetY + _hostH;
 
-        if (_currentFrame != null)
+        if (includeOverlayBounds && _currentFrame != null)
         {
             if (ShowBdy)
             {
@@ -303,10 +384,10 @@ public sealed class FrameStageController
                     double by = b.ExactY ?? b.Y;
                     double bw = b.ExactW ?? b.W;
                     double bh = b.ExactH ?? b.H;
-                    minX = Math.Min(minX, bx * _drawScale);
-                    minY = Math.Min(minY, by * _drawScale);
-                    maxX = Math.Max(maxX, (bx + bw) * _drawScale);
-                    maxY = Math.Max(maxY, (by + bh) * _drawScale);
+                    minX = Math.Min(minX, _contentOffsetX + bx * _drawScale);
+                    minY = Math.Min(minY, _contentOffsetY + by * _drawScale);
+                    maxX = Math.Max(maxX, _contentOffsetX + (bx + bw) * _drawScale);
+                    maxY = Math.Max(maxY, _contentOffsetY + (by + bh) * _drawScale);
                 }
             }
 
@@ -318,17 +399,17 @@ public sealed class FrameStageController
                     double iy = itr.ExactY ?? itr.Y;
                     double iw = itr.ExactW ?? itr.W;
                     double ih = itr.ExactH ?? itr.H;
-                    minX = Math.Min(minX, ix * _drawScale);
-                    minY = Math.Min(minY, iy * _drawScale);
-                    maxX = Math.Max(maxX, (ix + iw) * _drawScale);
-                    maxY = Math.Max(maxY, (iy + ih) * _drawScale);
+                    minX = Math.Min(minX, _contentOffsetX + ix * _drawScale);
+                    minY = Math.Min(minY, _contentOffsetY + iy * _drawScale);
+                    maxX = Math.Max(maxX, _contentOffsetX + (ix + iw) * _drawScale);
+                    maxY = Math.Max(maxY, _contentOffsetY + (iy + ih) * _drawScale);
                 }
             }
 
             if (ShowCenter)
             {
-                double cx = _currentFrame.CenterX * _drawScale;
-                double cy = _currentFrame.CenterY * _drawScale;
+                double cx = _contentOffsetX + _currentFrame.CenterX * _drawScale;
+                double cy = _contentOffsetY + _currentFrame.CenterY * _drawScale;
                 minX = Math.Min(minX, cx);
                 minY = Math.Min(minY, cy);
                 maxX = Math.Max(maxX, cx);
@@ -340,20 +421,20 @@ public sealed class FrameStageController
                 double pad = 12 * _drawScale;
                 foreach (Lf2Point p in _currentFrame.Points)
                 {
-                    minX = Math.Min(minX, p.X * _drawScale - pad);
-                    minY = Math.Min(minY, p.Y * _drawScale - pad);
-                    maxX = Math.Max(maxX, p.X * _drawScale + pad);
-                    maxY = Math.Max(maxY, p.Y * _drawScale + pad);
+                    minX = Math.Min(minX, _contentOffsetX + p.X * _drawScale - pad);
+                    minY = Math.Min(minY, _contentOffsetY + p.Y * _drawScale - pad);
+                    maxX = Math.Max(maxX, _contentOffsetX + p.X * _drawScale + pad);
+                    maxY = Math.Max(maxY, _contentOffsetY + p.Y * _drawScale + pad);
                 }
             }
-        }
 
-        foreach (OverlaySpritePlacement p in _activePlacements)
-        {
-            minX = Math.Min(minX, p.StageLeft);
-            minY = Math.Min(minY, p.StageTop);
-            maxX = Math.Max(maxX, p.StageLeft + p.StageWidth);
-            maxY = Math.Max(maxY, p.StageTop + p.StageHeight);
+            foreach (OverlaySpritePlacement p in _activePlacements)
+            {
+                minX = Math.Min(minX, _contentOffsetX + p.StageLeft);
+                minY = Math.Min(minY, _contentOffsetY + p.StageTop);
+                maxX = Math.Max(maxX, _contentOffsetX + p.StageLeft + p.StageWidth);
+                maxY = Math.Max(maxY, _contentOffsetY + p.StageTop + p.StageHeight);
+            }
         }
 
         double boxW = Math.Max(10.0, maxX - minX);
@@ -398,11 +479,14 @@ public sealed class FrameStageController
         }
     }
 
-    // === 滑鼠互動 ===
+    // === 滑鼠互動（轉為圖格本地座標） ===
+
+    private Point ToLocalStagePos(Point stagePos) =>
+        new(stagePos.X - _contentOffsetX, stagePos.Y - _contentOffsetY);
 
     private void OnStageLeftButtonDown(object? sender, ViewportMouseEventArgs e)
     {
-        if (_currentFrame != null && TryBeginCanvasDrag(e.StagePosition))
+        if (_currentFrame != null && TryBeginCanvasDrag(ToLocalStagePos(e.StagePosition)))
         {
             e.Handled = true;
         }
@@ -410,22 +494,23 @@ public sealed class FrameStageController
 
     private void OnStageMouseMove(object? sender, ViewportMouseEventArgs e)
     {
+        Point localPos = ToLocalStagePos(e.StagePosition);
         if (_currentFrame != null)
         {
-            int lx = (int)Math.Round(e.StagePosition.X / _drawScale);
-            int ly = (int)Math.Round(e.StagePosition.Y / _drawScale);
+            int lx = (int)Math.Round(localPos.X / _drawScale);
+            int ly = (int)Math.Round(localPos.Y / _drawScale);
             StageCursorMoved?.Invoke(lx, ly, true);
         }
 
         if (_dragOp != DragOperation.None)
         {
-            ContinueCanvasDrag(e.StagePosition);
+            ContinueCanvasDrag(localPos);
             return;
         }
 
         if (_currentFrame != null)
         {
-            UpdateHoverCursor(e.StagePosition);
+            UpdateHoverCursor(localPos);
         }
     }
 
@@ -446,7 +531,7 @@ public sealed class FrameStageController
         }
     }
 
-    private void UpdateHoverCursor(Point stagePos)
+    private void UpdateHoverCursor(Point localPos)
     {
         if (ToolMode != CanvasToolMode.SelectAndEdit)
         {
@@ -454,7 +539,7 @@ public sealed class FrameStageController
             return;
         }
 
-        var (op, _, _, _, _, _) = HitTestEditTarget(stagePos);
+        var (op, _, _, _, _, _) = HitTestEditTarget(localPos);
         _viewport.SetViewportCursor(GetCursorForOperation(op));
     }
 
@@ -469,7 +554,7 @@ public sealed class FrameStageController
         _ => null
     };
 
-    private (DragOperation Op, EditTargetRef? Target, double X, double Y, double W, double H) HitTestEditTarget(Point stagePos)
+    private (DragOperation Op, EditTargetRef? Target, double X, double Y, double W, double H) HitTestEditTarget(Point localPos)
     {
         if (_currentFrame == null)
             return (DragOperation.None, null, 0, 0, 0, 0);
@@ -478,8 +563,8 @@ public sealed class FrameStageController
         double totalZoom = Math.Max(0.1, _drawScale * _viewport.Zoom);
         double tol = 8.0 / totalZoom;
 
-        double lx = stagePos.X / _drawScale;
-        double ly = stagePos.Y / _drawScale;
+        double lx = localPos.X / _drawScale;
+        double ly = localPos.Y / _drawScale;
 
         if (_selectedTarget != null &&
             (_selectedTarget.Kind == EditTargetKind.Body || _selectedTarget.Kind == EditTargetKind.Itr))
@@ -579,12 +664,12 @@ public sealed class FrameStageController
         return DragOperation.None;
     }
 
-    private bool TryBeginCanvasDrag(Point stagePos)
+    private bool TryBeginCanvasDrag(Point localPos)
     {
         if (_currentFrame == null) return false;
 
-        double lx = stagePos.X / _drawScale;
-        double ly = stagePos.Y / _drawScale;
+        double lx = localPos.X / _drawScale;
+        double ly = localPos.Y / _drawScale;
 
         if (ToolMode == CanvasToolMode.DrawNewBdy || ToolMode == CanvasToolMode.DrawNewItr)
         {
@@ -599,7 +684,7 @@ public sealed class FrameStageController
             return true;
         }
 
-        var (hitOp, hitTarget, ox, oy, ow, oh) = HitTestEditTarget(stagePos);
+        var (hitOp, hitTarget, ox, oy, ow, oh) = HitTestEditTarget(localPos);
         if (hitOp == DragOperation.None || hitTarget == null)
             return false;
 
@@ -622,15 +707,15 @@ public sealed class FrameStageController
         return true;
     }
 
-    private void ContinueCanvasDrag(Point stagePos)
+    private void ContinueCanvasDrag(Point localPos)
     {
         if (_dragOp == DragOperation.None || _currentFrame == null)
             return;
 
         if (_dragOp == DragOperation.DrawNewBox)
         {
-            int cx = (int)Math.Round(stagePos.X / _drawScale);
-            int cy = (int)Math.Round(stagePos.Y / _drawScale);
+            int cx = (int)Math.Round(localPos.X / _drawScale);
+            int cy = (int)Math.Round(localPos.Y / _drawScale);
             if (cx == _drawCurX && cy == _drawCurY) return;
             _drawCurX = cx;
             _drawCurY = cy;
@@ -640,8 +725,8 @@ public sealed class FrameStageController
 
         if (_activeDragTarget == null) return;
 
-        int dx = (int)Math.Round((stagePos.X / _drawScale) - _dragStartLogical.X);
-        int dy = (int)Math.Round((stagePos.Y / _drawScale) - _dragStartLogical.Y);
+        int dx = (int)Math.Round((localPos.X / _drawScale) - _dragStartLogical.X);
+        int dy = (int)Math.Round((localPos.Y / _drawScale) - _dragStartLogical.Y);
 
         if (!_dragSnapshotPushed && (dx != 0 || dy != 0))
         {
@@ -828,6 +913,11 @@ public sealed class FrameStageController
         _pendingDraggedFrame = null;
         _viewport.SetViewportCursor(null);
         _viewport.ReleaseViewportMouseCapture();
+
+        if (prevOp == DragOperation.MoveCenter)
+        {
+            UpdateAnchorOffset();
+        }
 
         if (prevOp != DragOperation.None && pending != null && target != null)
         {

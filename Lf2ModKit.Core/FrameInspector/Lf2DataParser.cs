@@ -304,38 +304,6 @@ public static class Lf2DataParser
             string t = raw.Trim();
             if (string.IsNullOrEmpty(t) || t.StartsWith("//", StringComparison.Ordinal)) continue;
 
-            if (t.StartsWith("name:", StringComparison.OrdinalIgnoreCase) ||
-                t.StartsWith("name ", StringComparison.OrdinalIgnoreCase))
-            {
-                string[] p = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length == 2) name = p[1];
-                continue;
-            }
-
-            if (t.StartsWith("resized ", StringComparison.OrdinalIgnoreCase))
-            {
-                string[] p = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length == 2 && int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int r))
-                    resized = Math.Max(1, r);
-                continue;
-            }
-
-            if (t.StartsWith("default_centerx ", StringComparison.OrdinalIgnoreCase))
-            {
-                string[] p = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length == 2 && int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cx))
-                    defaultCx = cx;
-                continue;
-            }
-
-            if (t.StartsWith("default_centery ", StringComparison.OrdinalIgnoreCase))
-            {
-                string[] p = t.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
-                if (p.Length == 2 && int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cy))
-                    defaultCy = cy;
-                continue;
-            }
-
             Match fm = FileLineRegex.Match(t);
             if (fm.Success)
             {
@@ -352,6 +320,25 @@ public static class Lf2DataParser
                 int col = Math.Max(1, GetInt(kv, "col", 1));
 
                 sheets.Add(new Lf2SpriteSheetDef(start, end, path, w, h, row, col));
+                continue;
+            }
+
+            var lineKv = isRemastered ? ParseSpaceKeyValues(t) : ParseColonKeyValues(t);
+            if (lineKv.TryGetValue("name", out var nameVals) && nameVals.Count > 0)
+            {
+                name = string.Join(' ', nameVals);
+            }
+            if (lineKv.ContainsKey("resized"))
+            {
+                resized = Math.Max(1, GetInt(lineKv, "resized", resized));
+            }
+            if (lineKv.ContainsKey("default_centerx"))
+            {
+                defaultCx = GetInt(lineKv, "default_centerx", defaultCx);
+            }
+            if (lineKv.ContainsKey("default_centery"))
+            {
+                defaultCy = GetInt(lineKv, "default_centery", defaultCy);
             }
         }
 

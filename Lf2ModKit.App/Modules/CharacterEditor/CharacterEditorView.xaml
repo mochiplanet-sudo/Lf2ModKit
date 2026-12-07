@@ -24,6 +24,10 @@
                           VerticalAlignment="Center" Margin="0,0,14,2"
                           ToolTip="疊加顯示前一格的半透明輪廓，方便對位動作銜接"
                           Checked="OnionOption_Changed" Unchecked="OnionOption_Changed"/>
+                <CheckBox x:Name="ChkAnchorCenter" Content="對齊中心點" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,14,2"
+                          ToolTip="開啟時將角色中心點 (centerx, centery) 釘選於畫布中央，調整中心座標或播放動畫時圖片會即時位移；關閉則固定原圖格邊框"
+                          Checked="AnchorOption_Changed" Unchecked="AnchorOption_Changed"/>
                 <CheckBox x:Name="ChkShowCenter" Content="中心十字" IsChecked="True"
                           VerticalAlignment="Center" Margin="0,0,12,2"
                           Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
@@ -177,18 +181,50 @@
                         </Border>
                     </Grid>
 
-                    <!-- 影格清單 + Splitter + 拉滿底部的預覽編輯畫布 -->
+                    <!-- 影格清單(支援 Ctrl/Shift 多選與複製/剪下/貼上/刪除) + Splitter + 畫布 -->
                     <Grid Grid.Row="3">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="175" MinWidth="120" MaxWidth="340"/>
+                            <ColumnDefinition Width="195" MinWidth="140" MaxWidth="360"/>
                             <ColumnDefinition Width="6"/>
                             <ColumnDefinition Width="*" MinWidth="260"/>
                         </Grid.ColumnDefinitions>
 
-                        <ListBox Grid.Column="0" x:Name="ListFrames"
-                                 Background="#1A1A1A" Foreground="#E6E6E6" BorderBrush="#3F3F46" BorderThickness="1"
-                                 FontFamily="Consolas" FontSize="11.5"
-                                 SelectionChanged="ListFrames_SelectionChanged"/>
+                        <Grid Grid.Column="0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <ListBox Grid.Row="0" x:Name="ListFrames"
+                                     SelectionMode="Extended"
+                                     Background="#1A1A1A" Foreground="#E6E6E6" BorderBrush="#3F3F46" BorderThickness="1"
+                                     FontFamily="Consolas" FontSize="11.5"
+                                     SelectionChanged="ListFrames_SelectionChanged"/>
+
+                            <Grid Grid.Row="1" Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" x:Name="BtnCopyFrames" Content="複製" Padding="2,3"
+                                        IsEnabled="False" ToolTip="複製選取的影格 (清單焦點時 Ctrl+C)"
+                                        Click="BtnCopyFrames_Click"/>
+                                <Button Grid.Column="2" x:Name="BtnCutFrames" Content="剪下" Padding="2,3"
+                                        IsEnabled="False" ToolTip="剪下選取的影格以便搬移順序 (清單焦點時 Ctrl+X)"
+                                        Click="BtnCutFrames_Click"/>
+                                <Button Grid.Column="4" x:Name="BtnPasteFrames" Content="貼上" Padding="2,3"
+                                        IsEnabled="False" ToolTip="貼在目前選取影格後方 (清單焦點時 Ctrl+V)"
+                                        Click="BtnPasteFrames_Click"/>
+                                <Button Grid.Column="6" x:Name="BtnDeleteFrames" Content="刪除" Padding="2,3"
+                                        IsEnabled="False" ToolTip="刪除選取的影格 (清單焦點時 Delete，可用 Ctrl+Z 復原)"
+                                        Click="BtnDeleteFrames_Click"/>
+                            </Grid>
+                        </Grid>
 
                         <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                       Background="#2C2C32" ShowsPreview="False" ResizeBehavior="PreviousAndNext"/>
@@ -226,7 +262,85 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="影格與元素屬性" FontWeight="Bold" Margin="0,0,0,6"/>
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="影格與元素屬性" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" x:Name="BtnBatchApply" Content="批次套用..." Padding="8,2" IsEnabled="False"
+                                ToolTip="把目前這格的中心點、受擊框、血點等基準設定一次套用到同 pic 或全部影格"
+                                Click="BtnBatchApply_Click"/>
+                    </Grid>
+
+                    <!-- 批次套用 Popup -->
+                    <Popup x:Name="PopupBatchApply"
+                           PlacementTarget="{Binding ElementName=BtnBatchApply}"
+                           Placement="Left"
+                           StaysOpen="False"
+                           AllowsTransparency="True">
+                        <Border Background="#25252B" BorderBrush="#4E4E58" BorderThickness="1" CornerRadius="4" Padding="10" Width="320">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtBatchSourceInfo" Text="批次套用範本" FontWeight="Bold" Foreground="#9CDCFE" Margin="0,0,0,6"/>
+
+                                <TextBlock Text="套用範圍：" Foreground="#B4B4BE" FontSize="11.5" Margin="0,0,0,3"/>
+                                <WrapPanel Margin="0,0,0,6">
+                                    <RadioButton x:Name="RbBatchSamePic" GroupName="BatchScope" Content="同圖片編號 (pic)" IsChecked="True"
+                                                 Margin="0,0,10,2" Checked="BatchScope_Changed"/>
+                                    <RadioButton x:Name="RbBatchContiguous" GroupName="BatchScope" Content="相連同動作"
+                                                 Margin="0,0,10,2" Checked="BatchScope_Changed"/>
+                                    <RadioButton x:Name="RbBatchAllFrames" GroupName="BatchScope" Content="全檔全部影格"
+                                                 Margin="0,0,0,2" Checked="BatchScope_Changed"/>
+                                </WrapPanel>
+
+                                <TextBlock Text="要同步覆蓋的項目：" Foreground="#B4B4BE" FontSize="11.5" Margin="0,0,0,3"/>
+                                <WrapPanel Margin="0,0,0,2">
+                                    <CheckBox x:Name="ChkBatchCenter" Content="中心點" IsChecked="True" Margin="0,0,10,3"/>
+                                    <CheckBox x:Name="ChkBatchBodies" Content="受擊框 (bdy)" IsChecked="True" Margin="0,0,10,3"/>
+                                    <CheckBox x:Name="ChkBatchBloodPoints" Content="血點 (bp)" IsChecked="True" Margin="0,0,10,3"/>
+                                    <CheckBox x:Name="ChkBatchWait" Content="停留 (wait)" IsChecked="False" Margin="0,0,10,3"/>
+                                </WrapPanel>
+                                <StackPanel Margin="0,0,0,6">
+                                    <CheckBox x:Name="ChkBatchWeaponPoints" Content="持武點 (wpoint)" IsChecked="False" Margin="0,0,0,2"/>
+                                    <CheckBox x:Name="ChkBatchFilterWpoint" Content="僅覆蓋同持武類型 (區分輕/重/飲)" IsChecked="True"
+                                              Margin="18,0,0,0" Foreground="#A8C4A8"/>
+                                </StackPanel>
+
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" x:Name="TxtBatchCountHint" Text="目標影格：0 格" VerticalAlignment="Center" Foreground="#B4B4BE" FontSize="11.5"/>
+                                    <Button Grid.Column="1" Content="全選" Padding="6,1" Margin="0,0,4,0" Click="BtnBatchSelectAll_Click"/>
+                                    <Button Grid.Column="2" Content="全不選" Padding="6,1" Click="BtnBatchUnselectAll_Click"/>
+                                </Grid>
+
+                                <ListBox x:Name="ListBatchTargets" MaxHeight="165"
+                                         Background="#1A1A1A" Foreground="#E6E6E6" BorderBrush="#3F3F46" BorderThickness="1"
+                                         FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,8">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                      Content="{Binding Label}"
+                                                      Click="BatchTargetCheck_Click"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="套用變更（可用 Ctrl+Z 復原）" Padding="8,4" Click="BtnConfirmBatchApply_Click"/>
+                                    <Button Grid.Column="2" Content="取消" Padding="10,4" Click="BtnCancelBatchApply_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
 
                     <WrapPanel Grid.Row="1" Margin="0,0,0,4">
                         <Button x:Name="BtnModeSelect" Content="選取/拖拉" Padding="7,2" Margin="0,0,4,4" Click="BtnModeSelect_Click"/>
@@ -260,6 +374,17 @@
                             <!-- 1. Frame 影格標頭面板 -->
                             <StackPanel x:Name="PanelFrameProps" Visibility="Collapsed">
                                 <TextBlock Text="影格基本參數" FontWeight="Bold" Foreground="#9CDCFE" Margin="0,0,0,6"/>
+
+                                <Grid Margin="0,0,0,4" ToolTip="設定此影格的動作名稱（填 - 表示沿用上一格動作名稱）&#x0a;原檔位置：&lt;f 編號 名稱&gt; / &lt;frame&gt; 編號 名稱">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="66"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="動作名稱：" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" x:Name="TxtFrameName" Padding="4,2"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
+                                </Grid>
 
                                 <Grid Margin="0,0,0,4" ToolTip="選擇此影格要顯示的圖集格子編號&#x0a;原檔參數：pic">
                                     <Grid.ColumnDefinitions>
@@ -303,7 +428,6 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="66"/>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="停留時間：" VerticalAlignment="Center"
                                                ToolTip="此影格停留的遊戲刻數 (tick)，數值越大停留越久&#x0a;原檔參數：wait（實際約為 (wait + 1) / 30 秒）"/>
@@ -313,13 +437,10 @@
                                              LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
                                     <TextBlock Grid.Column="2" Text="下個影格：" VerticalAlignment="Center"
                                                ToolTip="播完此影格後自動跳往的影格編號&#x0a;原檔參數：next（999=結束，0=接續下一格）"/>
-                                    <TextBox Grid.Column="3" x:Name="TxtFrameNext" Padding="4,2" Margin="0,0,3,0"
+                                    <TextBox Grid.Column="3" x:Name="TxtFrameNext" Padding="4,2"
                                              TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
                                              ToolTip="播完此影格後自動跳往的影格編號&#x0a;原檔參數：next（999=結束，0=接續下一格）"
                                              LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
-                                    <Button Grid.Column="4" Content="↗" Width="22" Padding="0,2"
-                                            ToolTip="立即跳往目前「下個影格 (next)」設定的影格編號"
-                                            Click="BtnJumpToNextField_Click"/>
                                 </Grid>
 
                                 <Grid Margin="0,0,0,4">
@@ -411,7 +532,7 @@
                                 </Grid>
                             </StackPanel>
 
-                            <!-- 3. Box (受擊框 / 攻擊框) 面板（支援小數顯示與直接輸入） -->
+                            <!-- 3. Box (受擊框 / 攻擊框) 面板 -->
                             <StackPanel x:Name="PanelBoxProps" Visibility="Collapsed">
                                 <TextBlock x:Name="TxtBoxPanelTitle" Text="判定框參數" FontWeight="Bold" Foreground="#4FC3F7" Margin="0,0,0,6"/>
 

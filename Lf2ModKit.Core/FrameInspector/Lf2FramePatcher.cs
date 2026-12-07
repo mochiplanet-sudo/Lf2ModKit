@@ -10,6 +10,14 @@ public static class Lf2FramePatcher
         "bpoint:", "wpoint:", "bdy:", "itr:", "cpoint:", "opoint:"
     };
 
+    private static readonly Regex RemasterStartLineRegex = new(
+        @"^<f\s+(\d+)(?:\s+(.*))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ClassicStartLineRegex = new(
+        @"^<frame>\s+(\d+)(?:\s+(.*))?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private static readonly string[] RemasteredHeaderOrder =
     [
         "pic", "state", "wait", "next", "dvx", "dvy", "dvz", "centerx", "centery"
@@ -45,12 +53,35 @@ public static class Lf2FramePatcher
         return string.Join(nl, lines);
     }
 
+    private static string PatchFrameStartLine(string originalLine, Lf2Frame frame, bool isRemastered)
+    {
+        string targetName = string.IsNullOrWhiteSpace(frame.RawName) ? "-" : frame.RawName.Trim();
+        string trimmed = originalLine.Trim();
+        Match m = isRemastered
+            ? RemasterStartLineRegex.Match(trimmed)
+            : ClassicStartLineRegex.Match(trimmed);
+
+        if (m.Success)
+        {
+            string existingName = m.Groups[2].Success ? m.Groups[2].Value.Trim() : "-";
+            if (string.IsNullOrEmpty(existingName)) existingName = "-";
+            if (string.Equals(existingName, targetName, StringComparison.Ordinal))
+            {
+                return originalLine;
+            }
+        }
+
+        return isRemastered
+            ? $"<f {frame.Id} {targetName}"
+            : $"<frame> {frame.Id} {targetName}";
+    }
+
     private static List<string> BuildRemasteredFrameBlock(
         List<string> allLines,
         Lf2BmpHeader header,
         Lf2Frame frame)
     {
-        var result = new List<string> { allLines[frame.StartLineIndex] };
+        var result = new List<string> { PatchFrameStartLine(allLines[frame.StartLineIndex], frame, isRemastered: true) };
 
         var headerLines = new List<string>();
         var preservedLines = new List<string>();
@@ -362,7 +393,7 @@ public static class Lf2FramePatcher
 
     private static List<string> BuildClassicFrameBlock(List<string> allLines, Lf2Frame frame)
     {
-        var result = new List<string> { allLines[frame.StartLineIndex] };
+        var result = new List<string> { PatchFrameStartLine(allLines[frame.StartLineIndex], frame, isRemastered: false) };
         var headerRawLines = new List<string>();
         var preservedLines = new List<string>();
         bool handledSound = false;

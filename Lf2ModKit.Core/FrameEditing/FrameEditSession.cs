@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Lf2ModKit.Core.FrameInspector;
 
 namespace Lf2ModKit.Core.FrameEditing;
@@ -22,9 +24,34 @@ public sealed record IncomingFrameSource(
     bool IsSequentialFallback
 );
 
+public enum BatchApplyScope
+{
+    SamePic,
+    ContiguousAction,
+    AllFrames
+}
+
+public sealed record BatchApplyOptions(
+    bool ApplyCenter,
+    bool ApplyBodies,
+    bool ApplyBloodPoints,
+    bool ApplyWeaponPoints,
+    bool FilterWeaponPointsByCategory,
+    bool ApplyWait
+);
+
+public sealed record FrameClipboardItem(
+    int OriginalId,
+    string RawName,
+    int OriginalNext,
+    IReadOnlyList<string> RawLines
+);
+
 public sealed class FrameEditSession
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+    private static readonly Regex RemasteredNextRegex = new(@"\bnext\s+\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex ClassicNextRegex = new(@"\bnext:\s*\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly Stack<string> _undoStack = new();
     private readonly Stack<string> _redoStack = new();
@@ -208,6 +235,497 @@ public sealed class FrameEditSession
         }
 
         return Array.Empty<IncomingFrameSource>();
+    }
+
+    // === 批次套用 ===
+
+    public IReadOnlyList<int> GetBatchCandidateIndices(int sourceIndex, BatchApplyScope scope)
+    {
+        if (Document == null || sourceIndex < 0 || sourceIndex >= Document.Frames.Count)
+            return Array.Empty<int>();
+
+        Lf2Frame src = Document.Frames[sourceIndex];
+        var result = new List<int>();
+
+        switch (scope)
+        {
+            case BatchApplyScope.SamePic:
+                for (int i = 0; i < Document.Frames.Count; i++)
+                {
+                    if (i != sourceIndex && Document.Frames[i].Pic == src.Pic)
+                    {
+                        result.Add(i);
+                    }
+                }
+                break;
+
+            case BatchApplyScope.ContiguousAction:
+                int start = sourceIndex;
+                while (start > 0 &&
+                       string.Equals(Document.Frames[start - 1].DisplayName, src.DisplayName, StringComparison.Ordinal))
+                {
+                    start--;
+                }
+
+                int end = sourceIndex;
+                while (end + 1 < Document.Frames.Count &&
+                       string.Equals(Document.Frames[end + 1].DisplayName, src.DisplayName, StringComparison.Ordinal))
+                {
+                    end++;
+                }
+
+                for (int i = start; i <= end; i++)
+                {
+                    if (i != sourceIndex) result.Add(i);
+                }
+                break;
+
+            case BatchApplyScope.AllFrames:
+                for (int i = 0; i < Document.Frames.Count; i++)
+                {
+                    if (i != sourceIndex) result.Add(i);
+                }
+                break;
+        }
+
+        return result;
+    }
+
+    public static string ClassifyFrameWeaponHoldGroup(Lf2Frame frame)
+    {
+        string actionName = frame.DisplayName ?? string.Empty;
+
+        if (actionName.Contains("heavy_", StringComparison.OrdinalIgnoreCase) ||
+            frame.Id is (>= 12 and <= 19) or 50 or 51)
+        {
+            return "Heavy";
+        }
+
+        if (actionName.Contains("drink", StringComparison.OrdinalIgnoreCase) ||
+            frame.State == 17 ||
+            frame.Id is >= 53 and <= 58)
+        {
+            return "Drink";
+        }
+
+        if (actionName.Contains("weapon_atck", StringComparison.OrdinalIgnoreCase) ||
+            frame.Id is (>= 20 and <= 43))
+        {
+            return "LightAttack";
+        }
+
+        return "Normal";
+    }
+
+    public bool ApplyBatchFromFrame(
+        int sourceIndex,
+        IReadOnlyList<int> targetIndices,
+        BatchApplyOptions options,
+        out int updatedCount,
+        out int skippedWpointCount,
+        out string? errorMessage)
+    {
+        updatedCount = 0;
+        skippedWpointCount = 0;
+        errorMessage = null;
+
+        if (Document == null || CurrentRawText == null)
+        {
+            errorMessage = "尚未載入檔案。";
+            return false;
+        }
+
+        if (sourceIndex < 0 || sourceIndex >= Document.Frames.Count)
+        {
+            errorMessage = "來源影格無效。";
+            return false;
+        }
+
+        if (targetIndices.Count == 0)
+        {
+            errorMessage = "沒有選取任何目標影格。";
+            return false;
+        }
+
+        Lf2Frame src = Document.Frames[sourceIndex];
+        string srcHoldGroup = ClassifyFrameWeaponHoldGroup(src);
+        var updatedFrames = new List<Lf2Frame>();
+
+        foreach (int idx in targetIndices.Distinct())
+        {
+            if (idx == sourceIndex || idx < 0 || idx >= Document.Frames.Count)
+                continue;
+
+            Lf2Frame dst = Document.Frames[idx];
+            Lf2Frame next = dst;
+            bool changed = false;
+
+            if (options.ApplyCenter && (dst.CenterX != src.CenterX || dst.CenterY != src.CenterY))
+            {
+                next = next with { CenterX = src.CenterX, CenterY = src.CenterY };
+                changed = true;
+            }
+
+            if (options.ApplyWait && dst.Wait != src.Wait)
+            {
+                next = next with { Wait = src.Wait };
+                changed = true;
+            }
+
+            if (options.ApplyBodies)
+            {
+                var clonedBodies = src.Bodies
+                    .Select(b => b with { ExtraAttrs = b.ExtraAttrs?.ToList() })
+                    .ToList();
+                next = next with { Bodies = clonedBodies };
+                changed = true;
+            }
+
+            if (options.ApplyBloodPoints || options.ApplyWeaponPoints)
+            {
+                var pts = next.Points.ToList();
+                bool ptsChanged = false;
+
+                if (options.ApplyBloodPoints)
+                {
+                    pts.RemoveAll(p => string.Equals(p.Tag, "bp", StringComparison.OrdinalIgnoreCase));
+                    foreach (Lf2Point bp in src.Points.Where(p => string.Equals(p.Tag, "bp", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        pts.Add(bp with { ExtraAttrs = bp.ExtraAttrs?.ToList() });
+                    }
+                    ptsChanged = true;
+                }
+
+                if (options.ApplyWeaponPoints)
+                {
+                    bool compatible = !options.FilterWeaponPointsByCategory ||
+                                      string.Equals(ClassifyFrameWeaponHoldGroup(dst), srcHoldGroup, StringComparison.Ordinal);
+
+                    if (!compatible)
+                    {
+                        skippedWpointCount++;
+                    }
+                    else
+                    {
+                        pts.RemoveAll(p => string.Equals(p.Tag, "w", StringComparison.OrdinalIgnoreCase));
+                        foreach (Lf2Point wp in src.Points.Where(p => string.Equals(p.Tag, "w", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            pts.Add(wp with { ExtraAttrs = wp.ExtraAttrs?.ToList() });
+                        }
+                        ptsChanged = true;
+                    }
+                }
+
+                if (ptsChanged)
+                {
+                    next = next with { Points = pts };
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                updatedFrames.Add(next);
+            }
+        }
+
+        if (updatedFrames.Count == 0)
+        {
+            errorMessage = "選取的目標影格沒有需要變更的欄位。";
+            return false;
+        }
+
+        try
+        {
+            PushUndoSnapshot();
+            string workingText = CurrentRawText;
+
+            foreach (Lf2Frame f in updatedFrames.OrderByDescending(x => x.StartLineIndex))
+            {
+                workingText = Lf2FramePatcher.PatchFrame(workingText, Document, f);
+            }
+
+            CurrentRawText = workingText;
+            Document = Lf2DataParser.Parse(workingText);
+            RebuildFrameIndex();
+            updatedCount = updatedFrames.Count;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"批次套用失敗：{ex.Message}";
+            return false;
+        }
+    }
+
+    // === 影格複製、剪下、貼上與多選刪除 ===
+
+    public IReadOnlyList<FrameClipboardItem> ExtractClipboardItems(IReadOnlyList<int> selectedIndices)
+    {
+        if (Document == null || CurrentRawText == null || selectedIndices.Count == 0)
+            return Array.Empty<FrameClipboardItem>();
+
+        var lines = SplitLines(CurrentRawText);
+        var items = new List<FrameClipboardItem>();
+
+        foreach (int idx in selectedIndices.Distinct().OrderBy(i => i))
+        {
+            if (idx < 0 || idx >= Document.Frames.Count) continue;
+            Lf2Frame f = Document.Frames[idx];
+            if (f.StartLineIndex < 0 || f.EndLineIndex < f.StartLineIndex || f.EndLineIndex >= lines.Count)
+                continue;
+
+            int count = f.EndLineIndex - f.StartLineIndex + 1;
+            items.Add(new FrameClipboardItem(
+                OriginalId: f.Id,
+                RawName: string.IsNullOrWhiteSpace(f.RawName) ? "-" : f.RawName,
+                OriginalNext: f.Next,
+                RawLines: lines.GetRange(f.StartLineIndex, count)));
+        }
+
+        return items;
+    }
+
+    public bool PasteFramesAfter(
+        int anchorIndex,
+        IReadOnlyList<FrameClipboardItem> clipboardItems,
+        out IReadOnlyList<int> pastedIndices,
+        out IReadOnlyList<int> pastedIds,
+        out string? errorMessage)
+    {
+        pastedIndices = Array.Empty<int>();
+        pastedIds = Array.Empty<int>();
+        errorMessage = null;
+
+        if (Document == null || CurrentRawText == null)
+        {
+            errorMessage = "尚未載入檔案。";
+            return false;
+        }
+
+        if (clipboardItems.Count == 0)
+        {
+            errorMessage = "剪貼簿中沒有可貼上的影格。";
+            return false;
+        }
+
+        try
+        {
+            var lines = SplitLines(CurrentRawText);
+            string nl = CurrentRawText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+            int clampedAnchor = Math.Clamp(anchorIndex, 0, Document.Frames.Count - 1);
+            Lf2Frame anchorFrame = Document.Frames[clampedAnchor];
+            int insertLine = anchorFrame.EndLineIndex >= 0
+                ? Math.Min(lines.Count, anchorFrame.EndLineIndex + 1)
+                : lines.Count;
+
+            var usedIds = new HashSet<int>(_frameIndexById.Keys);
+            var idMap = new Dictionary<int, int>();
+            var assignedIds = new List<int>(clipboardItems.Count);
+
+            int nextSearchStart = Math.Max(0, anchorFrame.Id + 1);
+            foreach (FrameClipboardItem item in clipboardItems)
+            {
+                int newId;
+                if (!usedIds.Contains(item.OriginalId))
+                {
+                    // 剪下後原編號已不在檔案中時直接保留原編號，貼入即完成搬移
+                    newId = item.OriginalId;
+                }
+                else
+                {
+                    int candidate = nextSearchStart;
+                    while (usedIds.Contains(candidate))
+                    {
+                        candidate++;
+                    }
+                    newId = candidate;
+                    nextSearchStart = candidate + 1;
+                }
+
+                usedIds.Add(newId);
+                idMap[item.OriginalId] = newId;
+                assignedIds.Add(newId);
+            }
+
+            var blockToInsert = new List<string>();
+            if (insertLine > 0 && insertLine <= lines.Count && !string.IsNullOrWhiteSpace(lines[insertLine - 1]))
+            {
+                blockToInsert.Add(string.Empty);
+            }
+
+            for (int k = 0; k < clipboardItems.Count; k++)
+            {
+                FrameClipboardItem item = clipboardItems[k];
+                int newId = assignedIds[k];
+                var blockLines = item.RawLines.ToList();
+                if (blockLines.Count == 0) continue;
+
+                blockLines[0] = Document.Format == Lf2DataFormat.Remastered
+                    ? $"<f {newId} {item.RawName}"
+                    : $"<frame> {newId} {item.RawName}";
+
+                if (item.OriginalNext > 0 &&
+                    item.OriginalNext != 999 &&
+                    idMap.TryGetValue(item.OriginalNext, out int remappedNext) &&
+                    remappedNext != item.OriginalNext)
+                {
+                    RemapNextInBlockLines(blockLines, Document.Format, remappedNext);
+                }
+
+                blockToInsert.AddRange(blockLines);
+                if (k + 1 < clipboardItems.Count)
+                {
+                    blockToInsert.Add(string.Empty);
+                }
+            }
+
+            if (insertLine < lines.Count && !string.IsNullOrWhiteSpace(lines[insertLine]))
+            {
+                blockToInsert.Add(string.Empty);
+            }
+
+            PushUndoSnapshot();
+            lines.InsertRange(insertLine, blockToInsert);
+
+            CurrentRawText = string.Join(nl, lines);
+            Document = Lf2DataParser.Parse(CurrentRawText);
+            RebuildFrameIndex();
+
+            var newIndices = new List<int>(assignedIds.Count);
+            foreach (int pid in assignedIds)
+            {
+                int found = FindIndexById(pid);
+                if (found >= 0) newIndices.Add(found);
+            }
+
+            pastedIndices = newIndices;
+            pastedIds = assignedIds;
+            return newIndices.Count > 0;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"貼上影格失敗：{ex.Message}";
+            return false;
+        }
+    }
+
+    public bool DeleteFrames(
+        IReadOnlyList<int> targetIndices,
+        out int nextSelectedIndex,
+        out int deletedCount,
+        out string? errorMessage)
+    {
+        nextSelectedIndex = 0;
+        deletedCount = 0;
+        errorMessage = null;
+
+        if (Document == null || CurrentRawText == null)
+        {
+            errorMessage = "尚未載入檔案。";
+            return false;
+        }
+
+        var distinctDesc = targetIndices
+            .Distinct()
+            .Where(i => i >= 0 && i < Document.Frames.Count)
+            .OrderByDescending(i => i)
+            .ToList();
+
+        if (distinctDesc.Count == 0)
+        {
+            errorMessage = "沒有選取可刪除的影格。";
+            return false;
+        }
+
+        if (distinctDesc.Count >= Document.Frames.Count)
+        {
+            errorMessage = "不能刪除全部影格，檔案中至少必須保留 1 個影格。";
+            return false;
+        }
+
+        try
+        {
+            string nl = CurrentRawText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            var lines = SplitLines(CurrentRawText);
+
+            foreach (int idx in distinctDesc)
+            {
+                Lf2Frame f = Document.Frames[idx];
+                if (f.StartLineIndex < 0 || f.EndLineIndex < f.StartLineIndex || f.EndLineIndex >= lines.Count)
+                {
+                    errorMessage = $"影格 f{f.Id} 缺少有效行號範圍，無法刪除。";
+                    return false;
+                }
+            }
+
+            int lowestRemovedIdx = distinctDesc[^1];
+            PushUndoSnapshot();
+
+            foreach (int idx in distinctDesc)
+            {
+                Lf2Frame target = Document.Frames[idx];
+                int removeStart = target.StartLineIndex;
+                int removeCount = target.EndLineIndex - target.StartLineIndex + 1;
+
+                if (removeStart + removeCount < lines.Count &&
+                    string.IsNullOrWhiteSpace(lines[removeStart + removeCount]))
+                {
+                    removeCount++;
+                }
+
+                lines.RemoveRange(removeStart, removeCount);
+            }
+
+            CurrentRawText = string.Join(nl, lines);
+            Document = Lf2DataParser.Parse(CurrentRawText);
+            RebuildFrameIndex();
+
+            deletedCount = distinctDesc.Count;
+            nextSelectedIndex = Document.Frames.Count > 0
+                ? Math.Clamp(lowestRemovedIdx, 0, Document.Frames.Count - 1)
+                : -1;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"刪除影格失敗：{ex.Message}";
+            return false;
+        }
+    }
+
+    private static List<string> SplitLines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n')
+            .ToList();
+
+    private static void RemapNextInBlockLines(List<string> blockLines, Lf2DataFormat format, int newNext)
+    {
+        Regex rx = format == Lf2DataFormat.Remastered ? RemasteredNextRegex : ClassicNextRegex;
+        string replacement = format == Lf2DataFormat.Remastered
+            ? $"next {newNext.ToString(CultureInfo.InvariantCulture)}"
+            : $"next: {newNext.ToString(CultureInfo.InvariantCulture)}";
+
+        for (int i = 1; i < blockLines.Count - 1; i++)
+        {
+            string t = blockLines[i].Trim();
+            if (t.StartsWith("<", StringComparison.Ordinal) ||
+                t.StartsWith("bdy:", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("itr:", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("wpoint:", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("bpoint:", StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if (rx.IsMatch(blockLines[i]))
+            {
+                blockLines[i] = rx.Replace(blockLines[i], replacement, 1);
+                return;
+            }
+        }
     }
 
     public void PushUndoSnapshot()
