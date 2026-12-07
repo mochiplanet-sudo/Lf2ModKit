@@ -466,7 +466,7 @@ public partial class StageEditorView : UserControl
         {
             _currentBgFilePath = resolvedBg;
             _currentBgDoc = Lf2rBgParser.ParseFile(resolvedBg);
-            TxtMapSummary.Text = $"地圖：{_currentBgDoc.Name}（寬 {_currentBgDoc.Width} / Z:{_currentBgDoc.ZBoundaryMin}~{_currentBgDoc.ZBoundaryMax}）";
+            TxtMapSummary.Text = $"地圖：{_currentBgDoc.Name}（寬 {_currentBgDoc.Width} / 行走:{_currentBgDoc.ZBoundaryMin}~{_currentBgDoc.ZBoundaryMax}）";
         }
         else
         {
@@ -1111,13 +1111,13 @@ public partial class StageEditorView : UserControl
                 Padding = new Thickness(5, 2, 5, 2),
                 Child = new TextBlock
                 {
-                    Text = $"界線: {phase.Bound}",
+                    Text = $"推進界線: {phase.Bound}",
                     FontSize = 11,
                     FontWeight = FontWeights.Bold,
                     Foreground = Brushes.White
                 }
             };
-            Canvas.SetLeft(boundBadge, Math.Max(4, Math.Min(_lastStageW - 95, bound + 6)));
+            Canvas.SetLeft(boundBadge, Math.Max(4, Math.Min(_lastStageW - 115, bound + 6)));
             Canvas.SetTop(boundBadge, 134);
             _guideOverlay.Children.Add(boundBadge);
         }
@@ -1219,7 +1219,7 @@ public partial class StageEditorView : UserControl
             {
                 string tag = sp.Role switch
                 {
-                    Lf2rSpawnRole.Boss => "[Boss] ",
+                    Lf2rSpawnRole.Boss => "[魔王] ",
                     Lf2rSpawnRole.Soldier => "[小兵] ",
                     _ => ""
                 };
@@ -1303,8 +1303,8 @@ public partial class StageEditorView : UserControl
 
         var btnChangeChar = new Button
         {
-            Content = "更換角色...",
-            Padding = new Thickness(10, 4, 10, 4),
+            Content = "更換...",
+            Padding = new Thickness(12, 4, 12, 4),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "從大頭貼清單挑選要替換的角色或道具"
         };
@@ -1363,7 +1363,7 @@ public partial class StageEditorView : UserControl
 
         const string tipHp = "對應參數：hp\n角色或人質的血量（武器／補品道具可留空）";
         const string tipX = "對應參數：x\n出場的水平位置。\n留空＝預設從右側進場；填負數（例如 -1000）＝從左側進場";
-        const string tipRatio = "對應參數：ratio\n依玩家人數乘算生出幾隻。\n例如 0.5 代表 2 人才生 1 隻（1 人時不會出現）；2 代表每多 1 人多 2 隻；留空＝固定 1 隻";
+        const string tipRatio = "對應參數：ratio\n依玩家人數倍率決定生出幾隻。\n例如 0.5 代表 2 人才生 1 隻（1 人時不會出現）；2 代表每多 1 人多 2 隻；留空＝固定 1 隻";
         const string tipTimes = "對應參數：times\n同一列重複出現的次數（不填預設 1 次）。\n若要讓小兵在 <boss> 存活期間無限補兵，這裡需留空；場上沒有 <boss> 時可正常設定次數";
         const string tipId = "對應參數：id\n物件編號（對應 _data.txt）。\n常用特殊碼：1000=隨機主角、3000=隨機雜兵、300=人質";
 
@@ -1395,26 +1395,26 @@ public partial class StageEditorView : UserControl
             Content = "一般 / 道具",
             GroupName = "PopupRole",
             IsChecked = sp.Role == Lf2rSpawnRole.Normal,
-            Margin = new Thickness(0, 0, 10, 0),
+            Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "普通敵人、人質或補品道具（不加標籤）"
         };
         var rbBoss = new RadioButton
         {
-            Content = "Boss (<boss>)",
+            Content = "魔王",
             GroupName = "PopupRole",
             IsChecked = sp.Role == Lf2rSpawnRole.Boss,
-            Margin = new Thickness(0, 0, 10, 0),
+            Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "對應標籤：<boss>\n只要場上還有 <boss> 存活，同波的 <soldier> 就會不斷增援"
+            ToolTip = "對應標籤：<boss>\n只要場上還有魔王存活，同波的小兵就會持續無限補兵"
         };
         var rbSoldier = new RadioButton
         {
-            Content = "小兵 (<soldier>)",
+            Content = "小兵",
             GroupName = "PopupRole",
             IsChecked = sp.Role == Lf2rSpawnRole.Soldier,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "對應標籤：<soldier>\n只要場上還有 <boss> 存活就會無限補兵（欲無限補兵時不可填重複次數）；場上無 <boss> 時可正常搭配次數使用"
+            ToolTip = "對應標籤：<soldier>\n只要場上還有魔王存活就會無限補兵（欲無限補兵時不可填重複次數）；場上無魔王時可正常搭配次數使用"
         };
         rolePanel.Children.Add(rbNormal);
         rolePanel.Children.Add(rbBoss);
@@ -1761,7 +1761,7 @@ public partial class StageEditorView : UserControl
 
         public string RoleDisplay => Spawn.Role switch
         {
-            Lf2rSpawnRole.Boss => "Boss",
+            Lf2rSpawnRole.Boss => "魔王",
             Lf2rSpawnRole.Soldier => "小兵",
             _ => "一般"
         };

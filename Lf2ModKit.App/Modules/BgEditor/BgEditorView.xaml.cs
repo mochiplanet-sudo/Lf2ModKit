@@ -184,6 +184,7 @@ public partial class BgEditorView : UserControl
 
         _doc = restored;
         _animFrameCache.Clear();
+        _lastStatusKey = null;
         PopulateHeaderControls();
         int? sel = snap.SelectedIndex >= 0 && snap.SelectedIndex < _doc.Layers.Count
             ? snap.SelectedIndex
@@ -321,18 +322,6 @@ public partial class BgEditorView : UserControl
         }
     }
 
-    private void BtnOpenBg_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "開啟地圖設定檔 (bg_x3.txt / bg.txt)",
-            Filter = "文字檔案 (*.txt)|*.txt|所有檔案 (*.*)|*.*"
-        };
-
-        if (dialog.ShowDialog() == true)
-            LoadBgFile(dialog.FileName);
-    }
-
     private void BtnNewMap_Click(object sender, RoutedEventArgs e)
     {
         var folderDialog = new OpenFolderDialog
@@ -370,11 +359,13 @@ public partial class BgEditorView : UserControl
         {
             string createdBg = Lf2rBgRenderer.CreateNewMapFolder(targetFolder, mapName);
             LoadBgFile(createdBg);
+            _lastStatusKey = null;
             StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus,
                 $"已建立新地圖範本：{targetFolder}（可把圖片拖進視窗匯入）");
         }
         catch (Exception ex)
         {
+            _lastStatusKey = null;
             StatusBannerHelper.SetError(StatusBanner, TxtStatus, $"建立新地圖失敗：{ex.Message}");
         }
     }
@@ -383,6 +374,7 @@ public partial class BgEditorView : UserControl
     {
         _renderer.ClearCache();
         _animFrameCache.Clear();
+        _lastStatusKey = null;
         if (!string.IsNullOrWhiteSpace(_currentBgFilePath) && File.Exists(_currentBgFilePath))
             LoadBgFile(_currentBgFilePath);
         else
@@ -411,6 +403,7 @@ public partial class BgEditorView : UserControl
         }
         catch (Exception ex)
         {
+            _lastStatusKey = null;
             StatusBannerHelper.SetError(StatusBanner, TxtStatus, $"讀取地圖失敗：{ex.Message}");
         }
     }
@@ -488,6 +481,7 @@ public partial class BgEditorView : UserControl
         if (importedCount == 0) return;
 
         _animFrameCache.Clear();
+        _lastStatusKey = null;
         PushUndoSnapshot(preSnap);
         RebuildLayerRows(insertIdx - 1);
         RenderNow(fitToView: false);
@@ -495,6 +489,7 @@ public partial class BgEditorView : UserControl
         int pendingTotal = _doc.Layers.Count(l => !string.IsNullOrWhiteSpace(l.PendingSourcePath));
         if (pendingTotal > 0)
         {
+            _lastStatusKey = null;
             StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus,
                 $"已匯入 {importedCount} 張圖片（新層預設解鎖可直接拖移；有 {pendingTotal} 張外部圖待存檔自動複製進資料夾）。");
         }
@@ -572,11 +567,13 @@ public partial class BgEditorView : UserControl
                 PopulateInspector(selectedRow.Layer);
 
             SaveFeedbackHelper.ShowSavedFeedback(BtnSave);
+            _lastStatusKey = null;
             string extraMsg = copiedCount > 0 ? $"（已自動複製 {copiedCount} 張圖片至資料夾）" : string.Empty;
             StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, $"已儲存：{targetPath}{extraMsg}");
         }
         catch (Exception ex)
         {
+            _lastStatusKey = null;
             StatusBannerHelper.SetError(StatusBanner, TxtStatus, $"儲存失敗：{ex.Message}");
         }
     }
@@ -849,7 +846,7 @@ public partial class BgEditorView : UserControl
 
         if (layer.Loop is > 0)
         {
-            TxtRightEdgeHint.Text = $"已設 loop: {layer.Loop}（水平重複平鋪，不會露白）";
+            TxtRightEdgeHint.Text = $"已設循環間距 {layer.Loop}（水平重複平鋪，不會露白）";
             TxtRightEdgeHint.Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 166));
             BtnSnapRightEdge.Visibility = Visibility.Collapsed;
             return;
@@ -947,22 +944,26 @@ public partial class BgEditorView : UserControl
         PushUndoSnapshot(CaptureSnapshot());
 
         var layer = row.Layer;
-        if (ChkIsRect.IsChecked == true)
+        if (sender == ChkIsRect)
         {
-            layer.RectColor565 = TryParseInt(TxtLayerRect.Text, out int r) ? Math.Clamp(r, 0, 65535) : 4706;
-            layer.Height = TryParseInt(TxtLayerHeight.Text, out int h) && h > 0 ? h : 172;
-            layer.Transparency = null;
-            layer.Loop = null;
-            layer.Cc = null;
-            layer.C1 = null;
-            layer.C2 = null;
+            if (ChkIsRect.IsChecked == true)
+            {
+                // 只啟用純色填滿，保留原有的 Loop / 動畫 / 透明度數值，取消勾選才能完整復原
+                layer.RectColor565 = TryParseInt(TxtLayerRect.Text, out int r) ? Math.Clamp(r, 0, 65535) : 4706;
+                layer.Height = TryParseInt(TxtLayerHeight.Text, out int h) && h > 0 ? h : 172;
+            }
+            else
+            {
+                layer.RectColor565 = null;
+                layer.Height = null;
+            }
         }
-        else
+        else if (sender == ChkLayerTransparency)
         {
-            layer.RectColor565 = null;
-            layer.Height = null;
             layer.Transparency = ChkLayerTransparency.IsChecked == true ? 1 : 0;
-
+        }
+        else if (sender == ChkHasAnim)
+        {
             if (ChkHasAnim.IsChecked == true)
             {
                 layer.Cc = TryParseInt(TxtLayerCc.Text, out int cc) && cc > 0 ? cc : 18;
@@ -1308,7 +1309,7 @@ public partial class BgEditorView : UserControl
     {
         bool hasAnimatedLayer = _doc.Layers.Any(l => l.Cc.HasValue && l.Cc.Value > 0);
         if (!hasAnimatedLayer)
-            StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, "目前地圖沒有勾選「動畫圖層 (cc/c1/c2)」，畫面不會隨幀數變化。");
+            StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, "目前地圖沒有勾選「動畫圖層」，畫面不會隨幀數變化。");
 
         _animStartTick = _animTick;
         _animStopwatch.Restart();
@@ -1607,30 +1608,31 @@ public partial class BgEditorView : UserControl
             DrawGuidesOverlay();
 
             if (result.MissingAssets.Count > 0)
-         {
-             string missingPreview = string.Join("、", result.MissingAssets.Take(3));
-             string suffix = result.MissingAssets.Count > 3 ? $" 等 {result.MissingAssets.Count} 張" : "";
-             string msg = $"找不到圖檔：{missingPreview}{suffix}";
-             string key = "W|" + msg;
-             if (_lastStatusKey != key)
-             {
-                 _lastStatusKey = key;
-                 StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, msg);
-             }
-         }
-         else if (!string.IsNullOrWhiteSpace(_currentBgFilePath))
-         {
-             string msg = $"已載入 {_doc.Name}｜圖層 {_doc.Layers.Count}｜寬度 {_doc.Width}";
-             string key = "S|" + msg;
-             if (_lastStatusKey != key)
-             {
-                 _lastStatusKey = key;
-                 StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, msg);
-             }
-         }
+            {
+                string missingPreview = string.Join("、", result.MissingAssets.Take(3));
+                string suffix = result.MissingAssets.Count > 3 ? $" 等 {result.MissingAssets.Count} 張" : "";
+                string msg = $"找不到圖檔：{missingPreview}{suffix}";
+                string key = "W|" + msg;
+                if (_lastStatusKey != key)
+                {
+                    _lastStatusKey = key;
+                    StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, msg);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(_currentBgFilePath))
+            {
+                string msg = $"已載入 {_doc.Name}｜圖層 {_doc.Layers.Count}｜寬度 {_doc.Width}";
+                string key = "S|" + msg;
+                if (_lastStatusKey != key)
+                {
+                    _lastStatusKey = key;
+                    StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, msg);
+                }
+            }
         }
         catch (Exception ex)
         {
+            _lastStatusKey = null;
             StatusBannerHelper.SetError(StatusBanner, TxtStatus, $"預覽算圖失敗：{ex.Message}");
         }
     }

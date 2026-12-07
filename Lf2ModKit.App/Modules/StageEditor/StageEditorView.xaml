@@ -71,7 +71,7 @@
         <!-- 中央工作區 -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="405" MinWidth="330" MaxWidth="560"/>
+                <ColumnDefinition Width="420" MinWidth="350" MaxWidth="580"/>
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="*" MinWidth="400"/>
             </Grid.ColumnDefinitions>
@@ -84,13 +84,14 @@
                     <RowDefinition Height="*" MinHeight="150"/>
                 </Grid.RowDefinitions>
 
-                <!-- 波次清單 (<phase>) -->
+                <!-- 波次清單 -->
                 <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1"
                         CornerRadius="6" Padding="8">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="波次" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="波次" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"
+                                           ToolTip="對應標籤：&lt;phase&gt;"/>
                                 <TextBlock Text="試算人數:" VerticalAlignment="Center" Margin="0,0,3,0" FontSize="11.5"
                                            ToolTip="依各列人數倍率 (ratio) 試算 1P～8P 本波實際生成總數"/>
                                 <ComboBox x:Name="CmbSimPlayers" Width="54" SelectedIndex="0"
@@ -158,10 +159,14 @@
                                   HeadersVisibility="Column"
                                   SelectionChanged="PhaseGrid_SelectionChanged">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="26"/>
-                                <DataGridTextColumn Header="推進界線" Binding="{Binding Bound}" Width="60"/>
-                                <DataGridTextColumn Header="試算" Binding="{Binding SimCountText}" Width="44"/>
-                                <DataGridTextColumn Header="BGM" Binding="{Binding MusicDisplay}" Width="78"/>
+                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="28"/>
+                                <DataGridTextColumn Binding="{Binding Bound}" Width="74">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="推進界線" ToolTip="對應參數：bound&#x0a;這波玩家與鏡頭可向右推進的最大界線"/>
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="試算" Binding="{Binding SimCountText}" Width="46"/>
+                                <DataGridTextColumn Header="BGM" Binding="{Binding MusicDisplay}" Width="80"/>
                                 <DataGridTextColumn Header="備註" Binding="{Binding Comment}" Width="*"/>
                             </DataGrid.Columns>
                         </DataGrid>
@@ -178,7 +183,7 @@
                               Cursor="SizeNS"
                               ToolTip="上下拖曳調整波次與角色清單高度"/>
 
-                <!-- 本波兵力 / 道具清單（主要操作區：放入、移除、點設定） -->
+                <!-- 本波兵力 / 道具清單 -->
                 <Border Grid.Row="2" Background="#222226" BorderBrush="#333337" BorderThickness="1"
                         CornerRadius="6" Padding="8">
                     <DockPanel>
@@ -259,8 +264,9 @@
                                 <CheckBox x:Name="ChkShowLabels" Content="顯示標籤" IsChecked="True" Margin="0,0,10,0"
                                           VerticalAlignment="Center"
                                           Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
-                                <CheckBox x:Name="ChkShowZBand" Content="Z 軸範圍" IsChecked="True"
+                                <CheckBox x:Name="ChkShowZBand" Content="行走範圍" IsChecked="True"
                                           VerticalAlignment="Center"
+                                          ToolTip="顯示地圖上下可行走區域 (zboundary)"
                                           Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
                             </WrapPanel>
 
