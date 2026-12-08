@@ -239,6 +239,68 @@ public static class Lf2rStageParser
         return Math.Clamp(bgCount - 1, 0, bgCount - 1);
     }
 
+    public static string GetStageWorldGroupLabel(int stageId) => stageId switch
+    {
+        >= 0 and < 10 => "第 1 大關 (1-1～1-5)",
+        >= 10 and < 20 => "第 2 大關 (2-1～2-5)",
+        >= 20 and < 30 => "第 3 大關 (3-1～3-5)",
+        >= 30 and < 40 => "第 4 大關 (4-1～4-5)",
+        >= 40 and < 50 => "第 5 大關 (5-1～5-5)",
+        >= 50 => "生存關",
+        _ => "此關卡"
+    };
+
+    public static void SaveDataBackgroundOrder(string dataTxtPath, IReadOnlyList<Lf2rBgEntry> activeEntries)
+    {
+        if (!File.Exists(dataTxtPath))
+            return;
+
+        string rawText = File.ReadAllText(dataTxtPath, Encoding.UTF8);
+        string newline = rawText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = rawText.Replace("\r\n", "\n").Split('\n');
+
+        var output = new List<string>(lines.Length);
+        bool inBg = false;
+        var commentedBgLines = new List<string>();
+
+        foreach (string line in lines)
+        {
+            string trimmed = line.Trim();
+
+            if (!inBg && trimmed.Equals("<background>", StringComparison.OrdinalIgnoreCase))
+            {
+                inBg = true;
+                commentedBgLines.Clear();
+                output.Add(line);
+                continue;
+            }
+
+            if (inBg)
+            {
+                if (trimmed.Equals("<background_end>", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var entry in activeEntries)
+                        output.Add($"id: {entry.Id,-4} file: {entry.FilePath}");
+
+                    foreach (string cLine in commentedBgLines)
+                        output.Add(cLine);
+
+                    output.Add(line);
+                    inBg = false;
+                }
+                else if (trimmed.StartsWith('#'))
+                {
+                    commentedBgLines.Add(line);
+                }
+                continue;
+            }
+
+            output.Add(line);
+        }
+
+        File.WriteAllText(dataTxtPath, string.Join(newline, output), new UTF8Encoding(false));
+    }
+
     public static string? ResolveBgTxtPath(string relativeOrFullPath, string? appRoot)
     {
         if (string.IsNullOrWhiteSpace(relativeOrFullPath))

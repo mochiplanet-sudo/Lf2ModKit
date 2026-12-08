@@ -16,7 +16,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 頂部：載入 app 資料夾與關卡切換 -->
+        <!-- 頂部：載入 app 資料夾、關卡切換與關卡地圖設定 -->
         <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1"
                 CornerRadius="6" Padding="10" Margin="0,0,0,8">
             <StackPanel>
@@ -42,27 +42,29 @@
                         <TextBlock Text="關卡：" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <ComboBox x:Name="CmbStages" Width="195" DisplayMemberPath="DisplayTitle"
                                   SelectionChanged="CmbStages_SelectionChanged"/>
-                        <Button Content="+關" Padding="6,2" Margin="4,0,0,0" Click="BtnAddStage_Click" ToolTip="新增關卡"/>
-                        <Button Content="刪關" Padding="6,2" Margin="3,0,0,0" Click="BtnDeleteStage_Click" ToolTip="刪除目前關卡"/>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
                         <TextBlock Text="關卡編號：" VerticalAlignment="Center" Margin="0,0,3,0"
-                                   ToolTip="對應參數：&lt;stage&gt; id"/>
-                        <TextBox x:Name="TxtStageId" Width="42" Padding="5,3"
-                                 b:TextBoxBehavior.SelectAllOnFocus="True"
-                                 ToolTip="對應參數：&lt;stage&gt; id"
-                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                 LostFocus="StageHeaderBox_LostFocus"
-                                 TextChanged="StageHeader_Changed"/>
+                                   ToolTip="對應參數：&lt;stage&gt; id（遊戲選單固定對應 0~4、10~14、20~24、30~34、40~44、50）"/>
+                        <TextBox x:Name="TxtStageId" Width="40" Padding="5,3" IsReadOnly="True"
+                                 ToolTip="對應參數：&lt;stage&gt; id（固定編號，不可修改）"/>
                         <TextBlock Text="名稱備註：" VerticalAlignment="Center" Margin="10,0,3,0"
                                    ToolTip="對應語法：#stage ..."/>
-                        <TextBox x:Name="TxtStageComment" Width="105" Padding="5,3"
+                        <TextBox x:Name="TxtStageComment" Width="95" Padding="5,3"
                                  b:TextBoxBehavior.SelectAllOnFocus="True"
                                  ToolTip="對應語法：#stage ...（僅供辨識顯示）"
                                  GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                  LostFocus="StageHeaderBox_LostFocus"
                                  TextChanged="StageHeader_Changed"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                        <TextBlock Text="關卡地圖：" VerticalAlignment="Center" Margin="0,0,4,0"
+                                   ToolTip="設定此大關（同系列 5 小關共用）在遊戲內使用的地圖；切換後按「儲存」會自動調換 _data.txt 內 &lt;background&gt; 第 2～7 行的順序"/>
+                        <ComboBox x:Name="CmbStageMap" Width="210" DisplayMemberPath="DisplayLabel"
+                                  ToolTip="切換此大關在遊戲內套用的地圖（儲存時會同步寫回 _data.txt）"
+                                  SelectionChanged="CmbStageMap_SelectionChanged"/>
                     </StackPanel>
                 </WrapPanel>
             </StackPanel>
@@ -71,7 +73,7 @@
         <!-- 中央工作區 -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="420" MinWidth="350" MaxWidth="580"/>
+                <ColumnDefinition Width="435" MinWidth="360" MaxWidth="600"/>
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="*" MinWidth="400"/>
             </Grid.ColumnDefinitions>
@@ -79,7 +81,7 @@
             <!-- 左側：波次清單 + 寬敞的兵力清單 -->
             <Grid Grid.Column="0">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="185" MinHeight="120" MaxHeight="440"/>
+                    <RowDefinition Height="190" MinHeight="120" MaxHeight="440"/>
                     <RowDefinition Height="8"/>
                     <RowDefinition Height="*" MinHeight="150"/>
                 </Grid.RowDefinitions>
@@ -118,30 +120,32 @@
                         </DockPanel>
 
                         <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+                            <StackPanel Orientation="Horizontal" Margin="0,2,8,2">
                                 <TextBlock Text="推進界線：" VerticalAlignment="Center" Margin="0,0,3,0"
                                            ToolTip="對應參數：bound&#x0a;這波玩家與鏡頭可向右推進的最大界線"/>
-                                <TextBox x:Name="TxtPhaseBound" Width="52" Padding="4,2"
+                                <TextBox x:Name="TxtPhaseBound" Width="50" Padding="4,2"
                                          b:TextBoxBehavior.SelectAllOnFocus="True"
                                          ToolTip="對應參數：bound&#x0a;這波玩家與鏡頭可向右推進的最大界線"
                                          GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                          LostFocus="PhaseBox_LostFocus"
                                          TextChanged="PhaseInput_Changed"/>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+                            <StackPanel Orientation="Horizontal" Margin="0,2,8,2">
                                 <TextBlock Text="BGM：" VerticalAlignment="Center" Margin="0,0,3,0"
                                            ToolTip="對應參數：music&#x0a;進入此波時切換的背景音樂（例如 mp3/boss1）"/>
-                                <TextBox x:Name="TxtPhaseMusic" Width="88" Padding="4,2"
+                                <TextBox x:Name="TxtPhaseMusic" Width="108" Padding="4,2"
                                          b:TextBoxBehavior.SelectAllOnFocus="True"
                                          ToolTip="對應參數：music&#x0a;進入此波時切換的背景音樂（例如 mp3/boss1）"
                                          GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                          LostFocus="PhaseBox_LostFocus"
                                          TextChanged="PhaseInput_Changed"/>
+                                <Button Content="..." Padding="6,2" Margin="3,0,0,0" Click="BtnBrowsePhaseMusic_Click"
+                                        ToolTip="從 \app\mp3\ 選擇音樂檔案"/>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
                                 <TextBlock Text="清關跳往：" VerticalAlignment="Center" Margin="0,0,3,0"
                                            ToolTip="對應參數：when_clear_goto_phase&#x0a;清光本波後跳轉到第幾波（留空代表進下一波）"/>
-                                <TextBox x:Name="TxtPhaseGoto" Width="38" Padding="4,2"
+                                <TextBox x:Name="TxtPhaseGoto" Width="36" Padding="4,2"
                                          b:TextBoxBehavior.SelectAllOnFocus="True"
                                          ToolTip="對應參數：when_clear_goto_phase&#x0a;清光本波後跳轉到第幾波（留空代表進下一波）"
                                          GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
@@ -166,7 +170,7 @@
                                     </DataGridTextColumn.Header>
                                 </DataGridTextColumn>
                                 <DataGridTextColumn Header="試算" Binding="{Binding SimCountText}" Width="46"/>
-                                <DataGridTextColumn Header="BGM" Binding="{Binding MusicDisplay}" Width="80"/>
+                                <DataGridTextColumn Header="BGM" Binding="{Binding MusicDisplay}" Width="150"/>
                                 <DataGridTextColumn Header="備註" Binding="{Binding Comment}" Width="*"/>
                             </DataGrid.Columns>
                         </DataGrid>
@@ -196,7 +200,6 @@
                                         Click="BtnPickAndAdd_Click"/>
                                 <Button Content="移除" Padding="7,3" Margin="0,0,4,2" Click="BtnDeleteSpawn_Click"/>
                                 <Button Content="複製" Padding="7,3" Margin="0,0,4,2" Click="BtnDupSpawn_Click"/>
-                                <Button Content="設定參數..." Padding="8,3" Margin="0,0,4,2" Click="BtnEditSelectedSpawn_Click"/>
                                 <Button Content="上" Padding="6,3" Margin="0,0,3,2" Click="BtnMoveSpawnUp_Click"/>
                                 <Button Content="下" Padding="6,3" Margin="0,0,0,2" Click="BtnMoveSpawnDown_Click"/>
                             </WrapPanel>
@@ -252,27 +255,21 @@
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="0,0,0,1" Padding="10,6">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="BtnUndo" Content="↶ 復原" Padding="8,3" Margin="0,0,6,0"
-                                        Click="BtnUndo_Click" ToolTip="復原 (Ctrl+Z)"/>
-                                <Button x:Name="BtnRedo" Content="↷ 重做" Padding="8,3" Margin="0,0,12,0"
-                                        Click="BtnRedo_Click" ToolTip="重做 (Ctrl+Y)"/>
-                            </StackPanel>
-
-                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <CheckBox x:Name="ChkShowLabels" Content="顯示標籤" IsChecked="True" Margin="0,0,10,0"
-                                          VerticalAlignment="Center"
-                                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
-                                <CheckBox x:Name="ChkShowZBand" Content="行走範圍" IsChecked="True"
-                                          VerticalAlignment="Center"
-                                          ToolTip="顯示地圖上下可行走區域 (zboundary)"
-                                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
-                            </WrapPanel>
-
-                            <TextBlock x:Name="TxtMapSummary" Text="" Foreground="#B0B0B8"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                        </DockPanel>
+                        <WrapPanel VerticalAlignment="Center">
+                            <Button x:Name="BtnUndo" Content="↶ 復原" Padding="8,3" Margin="0,2,6,2"
+                                    Click="BtnUndo_Click" ToolTip="復原 (Ctrl+Z)"/>
+                            <Button x:Name="BtnRedo" Content="↷ 重做" Padding="8,3" Margin="0,2,12,2"
+                                    Click="BtnRedo_Click" ToolTip="重做 (Ctrl+Y)"/>
+                            <CheckBox x:Name="ChkShowLabels" Content="顯示標籤" IsChecked="True" Margin="0,2,10,2"
+                                      VerticalAlignment="Center"
+                                      Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                            <CheckBox x:Name="ChkShowZBand" Content="行走範圍" IsChecked="True" Margin="0,2,12,2"
+                                      VerticalAlignment="Center"
+                                      ToolTip="顯示地圖上下可行走區域 (zboundary)"
+                                      Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                            <TextBlock x:Name="TxtMapSummary" Text="" Foreground="#B0B0B8" Margin="0,2,0,2"
+                                       VerticalAlignment="Center"/>
+                        </WrapPanel>
                     </Border>
 
                     <c:ZoomPanViewport x:Name="Viewport"
@@ -281,7 +278,7 @@
                                        ShowBackgroundToggle="True"
                                        AllowLeftButtonPan="True"
                                        EmptyText="請點上方「開啟 app 資料夾...」或把 app 資料夾 / _stage.txt 拖進來"
-                                       InteractionHint="滾輪縮放｜單擊拖曳角色左右改位置｜雙擊角色開參數設定｜紅線可左右拖曳推進界線"
+                                       InteractionHint="滾輪縮放｜拖曳角色改位置｜雙擊開設定｜紅線可拖曳界線"
                                        StageLeftButtonDown="Viewport_StageLeftButtonDown"
                                        StageMouseMove="Viewport_StageMouseMove"
                                        StageLeftButtonUp="Viewport_StageLeftButtonUp"

@@ -32,9 +32,11 @@ public partial class StageEditorView : UserControl
 
     private sealed record StageSnapshot(
         string SerializedText,
-        int StageIndex,
+        int SelectedStageId,
         int PhaseIndex,
-        int SpawnIndex);
+        int SpawnIndex,
+        List<Lf2rBgEntry> BgOrder,
+        bool IsDataBgDirty);
 
     private readonly bool _isInitialized;
     private readonly Lf2rStageRenderer _renderer = new();
@@ -51,11 +53,14 @@ public partial class StageEditorView : UserControl
     private readonly List<StageSnapshot> _redoStack = new();
 
     private Lf2rStageDocument _doc = new();
+    private List<Lf2rStageDef> _sortedStages = new();
     private List<Lf2rBgEntry> _bgEntries = new();
     private Lf2rBgDocument? _currentBgDoc;
     private string? _currentBgFilePath;
     private string? _currentStageFilePath;
+    private string? _currentDataFilePath;
     private string? _appRoot;
+    private bool _isDataBgOrderDirty;
 
     private int _lastStageW;
     private int _lastStageH;
@@ -66,6 +71,7 @@ public partial class StageEditorView : UserControl
 
     private bool _isUpdatingStageHeader;
     private bool _isUpdatingPhaseBox;
+    private bool _isUpdatingMapSelector;
     private DragTarget _dragTarget = DragTarget.None;
     private Point _dragStartStagePos;
     private int _dragStartValue;
@@ -95,14 +101,20 @@ public partial class StageEditorView : UserControl
 
     private StageSnapshot CaptureSnapshot() => new(
         Lf2rStageParser.SerializeStage(_doc),
-        CmbStages.SelectedIndex,
+        (CmbStages.SelectedItem as Lf2rStageDef)?.Id ?? 0,
         PhaseGrid.SelectedIndex,
-        SpawnGrid.SelectedIndex);
+        SpawnGrid.SelectedIndex,
+        _bgEntries.ToList(),
+        _isDataBgOrderDirty);
 
     private void PushUndoSnapshot(StageSnapshot snap)
     {
-        if (_undoStack.Count > 0 && _undoStack[^1].SerializedText == snap.SerializedText)
+        if (_undoStack.Count > 0 &&
+            _undoStack[^1].SerializedText == snap.SerializedText &&
+            _undoStack[^1].BgOrder.SequenceEqual(snap.BgOrder))
+        {
             return;
+        }
 
         _undoStack.Add(snap);
         if (_undoStack.Count > 60)
@@ -133,10 +145,10 @@ public partial class StageEditorView : UserControl
     private void ApplySnapshot(StageSnapshot snap)
     {
         _doc = Lf2rStageParser.ParseStageText(snap.SerializedText);
-        RefreshStageList(
-            snap.StageIndex >= 0 && snap.StageIndex < _doc.Stages.Count ? snap.StageIndex : 0,
-            snap.PhaseIndex,
-            snap.SpawnIndex);
+        _bgEntries = snap.BgOrder.ToList();
+        _isDataBgOrderDirty = snap.IsDataBgDirty;
+
+        RefreshStageList(snap.SelectedStageId, snap.PhaseIndex, snap.SpawnIndex);
         UpdateUndoRedoButtons();
     }
 
@@ -275,6 +287,8 @@ public partial class StageEditorView : UserControl
             _appRoot = root;
 
             string? dataPath = FindDataTxt(stagePath, root);
+            _currentDataFilePath = dataPath;
+            _isDataBgOrderDirty = false;
 
             ClearUndoHistory();
             _renderer.ClearCache();
@@ -291,7 +305,8 @@ public partial class StageEditorView : UserControl
                 StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, "已載入 _stage.txt，但找不到 _data.txt（無法顯示地圖與角色圖）。");
             }
 
-            RefreshStageList(0, 0, 0);
+            int defaultStageId = _doc.Stages.Count > 0 ? _doc.Stages.Min(s => s.Id) : 0;
+            RefreshStageList(defaultStageId, 0, 0);
         }
         catch (Exception ex)
         {
@@ -386,8 +401,17 @@ public partial class StageEditorView : UserControl
         {
             string text = Lf2rStageParser.SerializeStage(_doc);
             File.WriteAllText(path, text, new UTF8Encoding(false));
+
+            string extraDataMsg = string.Empty;
+            if (_isDataBgOrderDirty && !string.IsNullOrWhiteSpace(_currentDataFilePath) && File.Exists(_currentDataFilePath))
+            {
+                Lf2rStageParser.SaveDataBackgroundOrder(_currentDataFilePath, _bgEntries);
+                _isDataBgOrderDirty = false;
+                extraDataMsg = "（並已同步更新 _data.txt 關卡地圖順序）";
+            }
+
             SaveFeedbackHelper.ShowSavedFeedback(BtnSave);
-            StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, $"已儲存：{path}");
+            StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus, $"已儲存：{path}{extraDataMsg}");
         }
         catch (Exception ex)
         {
@@ -413,14 +437,16 @@ public partial class StageEditorView : UserControl
 
     #endregion
 
-    #region 關卡與自動地圖對應
+    #region 關卡排序與大關地圖管理
 
-    private void RefreshStageList(int selectStageIdx, int selectPhaseIdx, int selectSpawnIdx)
+    private void RefreshStageList(int selectStageId, int selectPhaseIdx, int selectSpawnIdx)
     {
+        // 只排序顯示清單，底層 _doc.Stages 維持原檔順序以保留既有的 <end> 位置
+        _sortedStages = _doc.Stages.OrderBy(s => s.Id).ToList();
         CmbStages.ItemsSource = null;
-        CmbStages.ItemsSource = _doc.Stages;
+        CmbStages.ItemsSource = _sortedStages;
 
-        if (_doc.Stages.Count == 0)
+        if (_sortedStages.Count == 0)
         {
             PopulateStageHeader(null);
             RebuildPhaseRows(null, null);
@@ -428,9 +454,10 @@ public partial class StageEditorView : UserControl
             return;
         }
 
-        int clampedStage = Math.Clamp(selectStageIdx, 0, _doc.Stages.Count - 1);
-        CmbStages.SelectedIndex = clampedStage;
-        OnStageSelected(_doc.Stages[clampedStage], selectPhaseIdx, selectSpawnIdx);
+        int foundIdx = _sortedStages.FindIndex(s => s.Id == selectStageId);
+        int targetIdx = foundIdx >= 0 ? foundIdx : 0;
+        CmbStages.SelectedIndex = targetIdx;
+        OnStageSelected(_sortedStages[targetIdx], selectPhaseIdx, selectSpawnIdx);
     }
 
     private void CmbStages_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -451,16 +478,72 @@ public partial class StageEditorView : UserControl
 
     private void SelectDefaultMapForStage(int stageId)
     {
-        if (_bgEntries.Count == 0)
+        _isUpdatingMapSelector = true;
+        try
         {
-            _currentBgDoc = null;
-            _currentBgFilePath = null;
-            TxtMapSummary.Text = "未載入地圖";
+            CmbStageMap.ItemsSource = null;
+            CmbStageMap.ItemsSource = _bgEntries;
+
+            if (_bgEntries.Count == 0)
+            {
+                _currentBgDoc = null;
+                _currentBgFilePath = null;
+                TxtMapSummary.Text = "未載入地圖";
+                return;
+            }
+
+            int targetIdx = Lf2rStageParser.GetDefaultBackgroundIndexForStage(stageId, _bgEntries.Count);
+            CmbStageMap.SelectedIndex = targetIdx;
+            LoadSelectedBgMap(_bgEntries[targetIdx]);
+        }
+        finally
+        {
+            _isUpdatingMapSelector = false;
+        }
+    }
+
+    private void CmbStageMap_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isInitialized || _isUpdatingMapSelector || CmbStages.SelectedItem is not Lf2rStageDef stage)
             return;
+
+        int chosenIdx = CmbStageMap.SelectedIndex;
+        if (chosenIdx < 0 || chosenIdx >= _bgEntries.Count)
+            return;
+
+        int slotIdx = Lf2rStageParser.GetDefaultBackgroundIndexForStage(stage.Id, _bgEntries.Count);
+        if (slotIdx < 0 || slotIdx == chosenIdx)
+            return;
+
+        CommitPendingTextUndo();
+        PushUndoSnapshot(CaptureSnapshot());
+
+        (_bgEntries[slotIdx], _bgEntries[chosenIdx]) = (_bgEntries[chosenIdx], _bgEntries[slotIdx]);
+        _isDataBgOrderDirty = true;
+
+        _isUpdatingMapSelector = true;
+        try
+        {
+            CmbStageMap.ItemsSource = null;
+            CmbStageMap.ItemsSource = _bgEntries;
+            CmbStageMap.SelectedIndex = slotIdx;
+        }
+        finally
+        {
+            _isUpdatingMapSelector = false;
         }
 
-        int targetIdx = Lf2rStageParser.GetDefaultBackgroundIndexForStage(stageId, _bgEntries.Count);
-        var entry = _bgEntries[targetIdx];
+        var chosenEntry = _bgEntries[slotIdx];
+        LoadSelectedBgMap(chosenEntry);
+        RefreshMapBackground(fitToView: true);
+
+        string groupLabel = Lf2rStageParser.GetStageWorldGroupLabel(stage.Id);
+        StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus,
+            $"已將 {groupLabel} 地圖切換為 {chosenEntry.FilePath}（按「儲存」後會同步寫回 _data.txt）");
+    }
+
+    private void LoadSelectedBgMap(Lf2rBgEntry entry)
+    {
         string? resolvedBg = Lf2rStageParser.ResolveBgTxtPath(entry.FilePath, _appRoot);
         if (resolvedBg != null && File.Exists(resolvedBg))
         {
@@ -502,8 +585,6 @@ public partial class StageEditorView : UserControl
         if (!_isInitialized || _isUpdatingStageHeader || CmbStages.SelectedItem is not Lf2rStageDef stage)
             return;
 
-        if (TryParseInt(TxtStageId.Text, out int id))
-            stage.Id = id;
         stage.Comment = TxtStageComment.Text.Trim();
     }
 
@@ -512,36 +593,6 @@ public partial class StageEditorView : UserControl
         if (!_isInitialized) return;
         CommitPendingTextUndo();
         CmbStages.Items.Refresh();
-    }
-
-    private void BtnAddStage_Click(object sender, RoutedEventArgs e)
-    {
-        CommitPendingTextUndo();
-        PushUndoSnapshot(CaptureSnapshot());
-
-        int nextId = _doc.Stages.Count > 0 ? _doc.Stages.Max(s => s.Id) + 1 : 0;
-        var newStage = new Lf2rStageDef
-        {
-            Id = nextId,
-            Comment = $"stage {nextId}"
-        };
-        newStage.Phases.Add(new Lf2rPhaseDef { Bound = 1500 });
-
-        _doc.Stages.Add(newStage);
-        RefreshStageList(_doc.Stages.Count - 1, 0, 0);
-    }
-
-    private void BtnDeleteStage_Click(object sender, RoutedEventArgs e)
-    {
-        int idx = CmbStages.SelectedIndex;
-        if (idx < 0 || idx >= _doc.Stages.Count) return;
-
-        CommitPendingTextUndo();
-        PushUndoSnapshot(CaptureSnapshot());
-
-        _doc.Stages.RemoveAt(idx);
-        int nextIdx = Math.Clamp(idx, 0, Math.Max(0, _doc.Stages.Count - 1));
-        RefreshStageList(nextIdx, 0, 0);
     }
 
     #endregion
@@ -639,6 +690,47 @@ public partial class StageEditorView : UserControl
     private void PhaseBox_LostFocus(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized) return;
+        CommitPendingTextUndo();
+    }
+
+    private void BtnBrowsePhaseMusic_Click(object sender, RoutedEventArgs e)
+    {
+        if (PhaseGrid.SelectedItem is not PhaseRow row) return;
+
+        string initialDir = string.Empty;
+        if (!string.IsNullOrWhiteSpace(_appRoot))
+        {
+            string mp3Dir = System.IO.Path.Combine(_appRoot, "mp3");
+            initialDir = Directory.Exists(mp3Dir) ? mp3Dir : _appRoot;
+        }
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "選擇波次 BGM 音樂檔案",
+            InitialDirectory = initialDir,
+            Filter = "音樂檔案 (*.mp3;*.ogg;*.wav;*.wma;*.m4a)|*.mp3;*.ogg;*.wav;*.wma;*.m4a|所有檔案 (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() != true)
+            return;
+
+        string relPath = dialog.FileName;
+        if (!string.IsNullOrWhiteSpace(_appRoot))
+        {
+            string fullRoot = System.IO.Path.GetFullPath(_appRoot).TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            string fullTarget = System.IO.Path.GetFullPath(dialog.FileName);
+            if (fullTarget.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                relPath = fullTarget[fullRoot.Length..];
+        }
+
+        string ext = System.IO.Path.GetExtension(relPath);
+        if (!string.IsNullOrEmpty(ext))
+            relPath = relPath[..^ext.Length];
+        relPath = relPath.Replace('\\', '/');
+
+        CommitPendingTextUndo();
+        PushUndoSnapshot(CaptureSnapshot());
+        TxtPhaseMusic.Text = relPath;
         CommitPendingTextUndo();
     }
 
@@ -758,12 +850,6 @@ public partial class StageEditorView : UserControl
             SpawnGrid.SelectedIndex = row.Index;
             OpenSpawnParamsPopup(row);
         }
-    }
-
-    private void BtnEditSelectedSpawn_Click(object sender, RoutedEventArgs e)
-    {
-        if (SpawnGrid.SelectedItem is SpawnRow row)
-            OpenSpawnParamsPopup(row);
     }
 
     private void BtnPickAndAdd_Click(object sender, RoutedEventArgs e)
@@ -1223,7 +1309,7 @@ public partial class StageEditorView : UserControl
                     Lf2rSpawnRole.Soldier => "[小兵] ",
                     _ => ""
                 };
-                string xInfo = item.IsLeftAmbush ? $"◀左 {sp.X}" : (sp.X.HasValue ? $"X:{sp.X}" : "右側進場");
+                string xInfo = item.IsLeftAmbush ? $"◀外 {sp.X}" : (sp.X.HasValue ? $"X:{sp.X}" : "右側進場");
                 string hpInfo = sp.Hp.HasValue ? $" 血:{sp.Hp}" : "";
                 string ratioInfo = sp.Ratio.HasValue ? $" ×{sp.Ratio:0.##}" : "";
 
@@ -1255,8 +1341,9 @@ public partial class StageEditorView : UserControl
         if (stage == null || phase == null) return;
 
         int loadedSprites = _objectCatalog.Values.Count(a => a.StandingPngBytes != null);
+        string dirtyTag = _isDataBgOrderDirty ? "｜*_data.txt 地圖待存檔" : "";
         StatusBannerHelper.SetSuccess(StatusBanner, TxtStatus,
-            $"{stage.DisplayTitle}｜波次 #{PhaseGrid.SelectedIndex}（推進界線: {phase.Bound}）｜項目 {phase.Spawns.Count}｜試算 {GetSimulatedPlayers()}P｜角色圖 {loadedSprites} 張");
+            $"{stage.DisplayTitle}｜波次 #{PhaseGrid.SelectedIndex}（推進界線: {phase.Bound}）｜項目 {phase.Spawns.Count}｜試算 {GetSimulatedPlayers()}P｜角色圖 {loadedSprites} 張{dirtyTag}");
     }
 
     private string GetObjectShortName(int id)
@@ -1274,7 +1361,7 @@ public partial class StageEditorView : UserControl
         var win = new Window
         {
             Title = "角色 / 道具參數設定",
-            Width = 445,
+            Width = 455,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = Application.Current.MainWindow,
@@ -1321,15 +1408,15 @@ public partial class StageEditorView : UserControl
         headerDock.Children.Add(lblObjTitle);
         root.Children.Add(headerDock);
 
-        // 常用參數區
-        var commonGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        commonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-        commonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        commonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        commonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-        commonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int r = 0; r < 3; r++)
-            commonGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // 全部參數直接攤開顯示（6 列 × 2 欄）
+        var paramGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+        paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+        paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < 6; r++)
+            paramGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         TextBox MakeBox(string val, string tip)
         {
@@ -1357,32 +1444,50 @@ public partial class StageEditorView : UserControl
             Grid.SetColumn(tb, colLabel);
             Grid.SetRow(box, r);
             Grid.SetColumn(box, colLabel + 1);
-            commonGrid.Children.Add(tb);
-            commonGrid.Children.Add(box);
+            paramGrid.Children.Add(tb);
+            paramGrid.Children.Add(box);
         }
 
         const string tipHp = "對應參數：hp\n角色或人質的血量（武器／補品道具可留空）";
-        const string tipX = "對應參數：x\n出場的水平位置。\n留空＝預設從右側進場；填負數（例如 -1000）＝從左側進場";
-        const string tipRatio = "對應參數：ratio\n依玩家人數倍率決定生出幾隻。\n例如 0.5 代表 2 人才生 1 隻（1 人時不會出現）；2 代表每多 1 人多 2 隻；留空＝固定 1 隻";
+        const string tipX = "對應參數：x\n留空＝預設從推進界線右側場外進場；\n填正數＝指定 X 座標（可能附帶向右 0~300px 隨機偏移）；\n填負數（如 -1000）＝從畫面外生成（實際位置隨當下鏡頭在左或右進場）";
+        const string tipRatio = "對應參數：ratio\n依玩家人數倍率決定生出幾隻。\n例如 0.5 代表 2 人才生 1 隻（1 人時不會出現）；2 代表每位玩家多生 2 隻；留空＝固定 1 隻";
         const string tipTimes = "對應參數：times\n同一列重複出現的次數（不填預設 1 次）。\n若要讓小兵在 <boss> 存活期間無限補兵，這裡需留空；場上沒有 <boss> 時可正常設定次數";
         const string tipId = "對應參數：id\n物件編號（對應 _data.txt）。\n常用特殊碼：1000=隨機主角、3000=隨機雜兵、300=人質";
+        const string tipY = "對應參數：y\n出場垂直高度。填負數（例如 -500）會從天上降下來（僅對人物有效）";
+        const string tipAct = "對應參數：act\n剛出場時的動作影格編號（例如 211 一出現就跳）。\n當物件編號=300（人質）時，由這個值決定出現哪隻角色（如 0=Monk）";
+        const string tipRes = "對應參數：reserve\n人質（id:300）的復活／備用次數";
+        const string tipJoin = "對應參數：join\n敵人被打倒或達成條件後加入我方隊伍時擁有的血量（設定此項才會觸發倒戈加入我方）";
+        const string tipJoinRes = "對應參數：join_reserve\n加入我方時的復活次數參數；實測 LF2 / LF2R 引擎多數情況不吃此欄位，加入後通常仍只有 1 命（多命友軍請改用 id:300 人質搭 reserve）";
+        const string tipComment = "對應語法：#...\n寫在 _stage.txt 行尾的備註文字，不影響遊戲運作";
 
         var txtHp = MakeBox(sp.Hp?.ToString(CultureInfo.InvariantCulture) ?? "", tipHp);
         var txtX = MakeBox(sp.X?.ToString(CultureInfo.InvariantCulture) ?? "", tipX);
         var txtRatio = MakeBox(sp.Ratio?.ToString("0.###", CultureInfo.InvariantCulture) ?? "", tipRatio);
         var txtTimes = MakeBox(sp.Times?.ToString(CultureInfo.InvariantCulture) ?? "", tipTimes);
         var txtId = MakeBox(chosenId.ToString(CultureInfo.InvariantCulture), tipId);
+        var txtY = MakeBox(sp.Y?.ToString(CultureInfo.InvariantCulture) ?? "", tipY);
+        var txtAct = MakeBox(sp.Act?.ToString(CultureInfo.InvariantCulture) ?? "", tipAct);
+        var txtReserve = MakeBox(sp.Reserve?.ToString(CultureInfo.InvariantCulture) ?? "", tipRes);
+        var txtJoin = MakeBox(sp.Join?.ToString(CultureInfo.InvariantCulture) ?? "", tipJoin);
+        var txtJoinRes = MakeBox(sp.JoinReserve?.ToString(CultureInfo.InvariantCulture) ?? "", tipJoinRes);
+        var txtComment = MakeBox(sp.Comment, tipComment);
 
         AddField(0, 0, "血量：", tipHp, txtHp);
-        AddField(0, 3, "出場位置 X：", tipX, txtX);
+        AddField(0, 3, "出場位置：", tipX, txtX);
         AddField(1, 0, "人數倍率：", tipRatio, txtRatio);
         AddField(1, 3, "重複次數：", tipTimes, txtTimes);
         AddField(2, 0, "物件編號：", tipId, txtId);
+        AddField(2, 3, "空降高度：", tipY, txtY);
+        AddField(3, 0, "出場動作：", tipAct, txtAct);
+        AddField(3, 3, "復活次數：", tipRes, txtReserve);
+        AddField(4, 0, "加入血量：", tipJoin, txtJoin);
+        AddField(4, 3, "加入復活數：", tipJoinRes, txtJoinRes);
+        AddField(5, 0, "行尾備註：", tipComment, txtComment);
 
-        root.Children.Add(commonGrid);
+        root.Children.Add(paramGrid);
 
         // 身分選擇
-        var rolePanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        var rolePanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 12) };
         rolePanel.Children.Add(new TextBlock
         {
             Text = "單位身分：",
@@ -1395,7 +1500,7 @@ public partial class StageEditorView : UserControl
             Content = "一般 / 道具",
             GroupName = "PopupRole",
             IsChecked = sp.Role == Lf2rSpawnRole.Normal,
-            Margin = new Thickness(0, 0, 12, 0),
+            Margin = new Thickness(0, 0, 14, 0),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "普通敵人、人質或補品道具（不加標籤）"
         };
@@ -1404,7 +1509,7 @@ public partial class StageEditorView : UserControl
             Content = "魔王",
             GroupName = "PopupRole",
             IsChecked = sp.Role == Lf2rSpawnRole.Boss,
-            Margin = new Thickness(0, 0, 12, 0),
+            Margin = new Thickness(0, 0, 14, 0),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "對應標籤：<boss>\n只要場上還有魔王存活，同波的小兵就會持續無限補兵"
         };
@@ -1420,65 +1525,6 @@ public partial class StageEditorView : UserControl
         rolePanel.Children.Add(rbBoss);
         rolePanel.Children.Add(rbSoldier);
         root.Children.Add(rolePanel);
-
-        // 少用進階參數折疊區
-        var btnAdv = new Button { Content = "進階 / 少用參數 ▾", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 0, 6) };
-        root.Children.Add(btnAdv);
-
-        var advGrid = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
-        advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-        advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-        advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int r = 0; r < 3; r++)
-            advGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        const string tipY = "對應參數：y\n出場垂直高度。填負數（例如 -500）會從天上降下來（僅對人物有效）";
-        const string tipAct = "對應參數：act\n剛出場時的動作影格編號（例如 211 一出現就跳）。\n當物件編號=300（人質）時，由這個值決定出現哪隻角色（如 0=Monk）";
-        const string tipRes = "對應參數：reserve\n敵人或人質（id:300）的復活／備用次數";
-        const string tipJoin = "對應參數：join\n角色加入我方隊伍時擁有的血量";
-        const string tipJoinRes = "對應參數：join_reserve\n角色加入我方隊伍時擁有的復活次數";
-        const string tipComment = "對應語法：#...\n寫在 _stage.txt 行尾的備註文字，不影響遊戲運作";
-
-        var txtY = MakeBox(sp.Y?.ToString(CultureInfo.InvariantCulture) ?? "", tipY);
-        var txtAct = MakeBox(sp.Act?.ToString(CultureInfo.InvariantCulture) ?? "", tipAct);
-        var txtReserve = MakeBox(sp.Reserve?.ToString(CultureInfo.InvariantCulture) ?? "", tipRes);
-        var txtJoin = MakeBox(sp.Join?.ToString(CultureInfo.InvariantCulture) ?? "", tipJoin);
-        var txtJoinRes = MakeBox(sp.JoinReserve?.ToString(CultureInfo.InvariantCulture) ?? "", tipJoinRes);
-        var txtComment = MakeBox(sp.Comment, tipComment);
-
-        void AddAdvField(int r, int colLabel, string label, string tip, TextBox box)
-        {
-            var tb = new TextBlock
-            {
-                Text = label,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 4, 6),
-                ToolTip = tip
-            };
-            Grid.SetRow(tb, r);
-            Grid.SetColumn(tb, colLabel);
-            Grid.SetRow(box, r);
-            Grid.SetColumn(box, colLabel + 1);
-            advGrid.Children.Add(tb);
-            advGrid.Children.Add(box);
-        }
-
-        AddAdvField(0, 0, "空降高度：", tipY, txtY);
-        AddAdvField(0, 3, "出場動作：", tipAct, txtAct);
-        AddAdvField(1, 0, "復活次數：", tipRes, txtReserve);
-        AddAdvField(1, 3, "加入血量：", tipJoin, txtJoin);
-        AddAdvField(2, 0, "加入復活數：", tipJoinRes, txtJoinRes);
-        AddAdvField(2, 3, "行尾備註：", tipComment, txtComment);
-        root.Children.Add(advGrid);
-
-        btnAdv.Click += (_, _) =>
-        {
-            bool open = advGrid.Visibility != Visibility.Visible;
-            advGrid.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            btnAdv.Content = open ? "進階 / 少用參數 ▴" : "進階 / 少用參數 ▾";
-        };
 
         btnChangeChar.Click += (_, _) =>
         {
@@ -1506,7 +1552,7 @@ public partial class StageEditorView : UserControl
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 6, 0, 0)
+            Margin = new Thickness(0, 4, 0, 0)
         };
         var btnOk = new Button { Content = "套用", Width = 78, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
         var btnCancel = new Button { Content = "取消", Width = 78, IsCancel = true };
@@ -1704,7 +1750,9 @@ public partial class StageEditorView : UserControl
         public int Index { get; }
         public Lf2rPhaseDef Phase { get; }
         public int Bound => Phase.Bound;
-        public string MusicDisplay => string.IsNullOrWhiteSpace(Phase.Music) ? "-" : Phase.Music!;
+        public string MusicDisplay => string.IsNullOrWhiteSpace(Phase.Music)
+            ? "-"
+            : (Phase.Music!.StartsWith("mp3/", StringComparison.OrdinalIgnoreCase) ? Phase.Music[4..] : Phase.Music);
         public string Comment => Phase.Comment;
 
         public string SimCountText
