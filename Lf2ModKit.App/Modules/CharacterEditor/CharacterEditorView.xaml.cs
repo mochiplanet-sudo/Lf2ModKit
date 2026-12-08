@@ -1851,7 +1851,7 @@ public partial class CharacterEditorView : UserControl
         _suppressEditorFields = false;
     }
 
-    // === 視覺挑選圖片編號 (pic) ===
+    // === 視覺挑選圖片編號 (pic) 與音效檔案選擇 ===
 
     private void BtnPickPic_Click(object sender, RoutedEventArgs e)
     {
@@ -1884,6 +1884,110 @@ public partial class CharacterEditorView : UserControl
             TxtFramePic.Text = picker.SelectedPicId.Value.ToString(CultureInfo.InvariantCulture);
             CommitFrameFields();
         }
+    }
+
+    private void BtnBrowseSound_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session.Document == null)
+        {
+            SetStatusWarning("請先載入角色設定檔 (.txt)。");
+            return;
+        }
+
+        var dlg = new OpenFileDialog
+        {
+            Title = "選擇影格音效檔案",
+            Filter = "音效檔案 (*.wav;*.mp3;*.ogg)|*.wav;*.mp3;*.ogg|所有檔案 (*.*)|*.*",
+            InitialDirectory = ResolveSoundInitialDirectory()
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            TxtFrameSound.Text = FormatSoundPathForDocument(dlg.FileName);
+            CommitFrameFields();
+        }
+    }
+
+    private string? ResolveSoundInitialDirectory()
+    {
+        string? txtDir = _session.LoadedTxtPath != null ? Path.GetDirectoryName(_session.LoadedTxtPath) : null;
+        string? appRoot = GetGameRootDirectory(txtDir);
+
+        string curSound = TxtFrameSound.Text.Trim();
+        if (!string.IsNullOrEmpty(curSound) && appRoot != null)
+        {
+            string rel = curSound.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+            string tryDir = Path.GetDirectoryName(Path.Combine(appRoot, rel)) ?? appRoot;
+            if (Directory.Exists(tryDir)) return tryDir;
+        }
+
+        if (appRoot != null)
+        {
+            foreach (string sub in new[] { "mp3", "sound", "data", "_res_mp3" })
+            {
+                string candidate = Path.Combine(appRoot, sub);
+                if (Directory.Exists(candidate)) return candidate;
+            }
+            if (Directory.Exists(appRoot)) return appRoot;
+        }
+
+        return txtDir ?? _session.SpriteRootDir;
+    }
+
+    private string? GetGameRootDirectory(string? txtDir)
+    {
+        if (!string.IsNullOrEmpty(txtDir))
+        {
+            string folderName = Path.GetFileName(txtDir);
+            if (folderName.Equals("data", StringComparison.OrdinalIgnoreCase) ||
+                folderName.Equals("_res_data", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetDirectoryName(txtDir);
+            }
+            return txtDir;
+        }
+
+        if (!string.IsNullOrEmpty(_session.SpriteRootDir))
+        {
+            string folderName = Path.GetFileName(_session.SpriteRootDir);
+            if (folderName.Equals("sprite", StringComparison.OrdinalIgnoreCase) ||
+                folderName.Equals("_res_pngs", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetDirectoryName(_session.SpriteRootDir);
+            }
+            return _session.SpriteRootDir;
+        }
+
+        return null;
+    }
+
+    private string FormatSoundPathForDocument(string selectedFile)
+    {
+        string? txtDir = _session.LoadedTxtPath != null ? Path.GetDirectoryName(_session.LoadedTxtPath) : null;
+        string? gameRoot = GetGameRootDirectory(txtDir);
+        bool isRemastered = _session.Document?.Format == Lf2DataFormat.Remastered;
+
+        if (!string.IsNullOrEmpty(gameRoot))
+        {
+            string rel = Path.GetRelativePath(gameRoot, selectedFile);
+            if (!rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel))
+            {
+                if (isRemastered)
+                {
+                    string unixRel = rel.Replace('\\', '/');
+                    if (unixRel.StartsWith("mp3/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        unixRel = Path.ChangeExtension(unixRel, null) ?? unixRel;
+                        return unixRel.Replace('\\', '/');
+                    }
+                    return unixRel;
+                }
+
+                return rel.Replace('/', '\\');
+            }
+        }
+
+        return Path.GetFileName(selectedFile);
     }
 
     // === Inspector 欄位回寫（純輸入，支援小數與影格命名） ===

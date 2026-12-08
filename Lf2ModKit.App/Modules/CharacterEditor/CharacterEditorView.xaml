@@ -369,7 +369,7 @@
                              SelectionChanged="ListEditTargets_SelectionChanged"/>
 
                     <!-- 動態屬性檢查區 -->
-                    <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto" MaxHeight="310" Margin="0,0,0,8">
+                    <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto" MaxHeight="330" Margin="0,0,0,8">
                         <StackPanel>
                             <!-- 1. Frame 影格標頭面板 -->
                             <StackPanel x:Name="PanelFrameProps" Visibility="Collapsed">
@@ -471,39 +471,48 @@
                                         <ColumnDefinition Width="66"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="景深移動：" VerticalAlignment="Center"
-                                               ToolTip="進入此格時給予的景深 (Z軸) 移動速度&#x0a;原檔參數：dvz"/>
-                                    <TextBox Grid.Column="1" x:Name="TxtFrameDvz" Padding="4,2" Margin="0,0,6,0"
-                                             TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
-                                             ToolTip="進入此格時給予的景深 (Z軸) 移動速度&#x0a;原檔參數：dvz"
-                                             LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
-                                    <TextBlock Grid.Column="2" Text="中心橫軸：" VerticalAlignment="Center"
+                                    <TextBlock Grid.Column="0" Text="中心橫軸：" VerticalAlignment="Center"
                                                ToolTip="角色的水平基準中心點，亦是鏡像翻轉基準軸&#x0a;原檔參數：centerx"/>
-                                    <TextBox Grid.Column="3" x:Name="TxtFrameCx" Padding="4,2"
+                                    <TextBox Grid.Column="1" x:Name="TxtFrameCx" Padding="4,2" Margin="0,0,6,0"
                                              TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
                                              ToolTip="角色的水平基準中心點，亦是鏡像翻轉基準軸&#x0a;原檔參數：centerx"
                                              LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
+                                    <TextBlock Grid.Column="2" Text="中心縱軸：" VerticalAlignment="Center"
+                                               ToolTip="角色的垂直基準中心點（通常是腳底踩地位置）&#x0a;原檔參數：centery"/>
+                                    <TextBox Grid.Column="3" x:Name="TxtFrameCy" Padding="4,2"
+                                             TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="角色的垂直基準中心點（通常是腳底踩地位置）&#x0a;原檔參數：centery"
+                                             LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
                                 </Grid>
 
-                                <Grid>
+                                <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="66"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="66"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="中心縱軸：" VerticalAlignment="Center"
-                                               ToolTip="角色的垂直基準中心點（通常是腳底踩地位置）&#x0a;原檔參數：centery"/>
-                                    <TextBox Grid.Column="1" x:Name="TxtFrameCy" Padding="4,2" Margin="0,0,6,0"
+                                    <TextBlock Grid.Column="0" Text="景深移動：" VerticalAlignment="Center"
+                                               ToolTip="進入此格時給予的景深 (Z軸) 移動速度&#x0a;原檔參數：dvz"/>
+                                    <TextBox Grid.Column="1" x:Name="TxtFrameDvz" Padding="4,2" Margin="0,0,6,0"
                                              TextAlignment="Center" b:TextBoxBehavior.SelectAllOnFocus="True"
-                                             ToolTip="角色的垂直基準中心點（通常是腳底踩地位置）&#x0a;原檔參數：centery"
+                                             ToolTip="進入此格時給予的景深 (Z軸) 移動速度&#x0a;原檔參數：dvz"
                                              LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
-                                    <TextBlock Grid.Column="2" Text="音效路徑：" VerticalAlignment="Center"
-                                               ToolTip="進入此影格時播放的音效檔路徑（留空則不播音效）&#x0a;原檔參數：sound"/>
-                                    <TextBox Grid.Column="3" x:Name="TxtFrameSound" Padding="4,2"
-                                             ToolTip="進入此影格時播放的音效檔路徑（留空則不播音效）&#x0a;原檔參數：sound"
+                                </Grid>
+
+                                <Grid ToolTip="進入此影格時播放的音效檔路徑（留空則不播音效）&#x0a;原檔參數：sound">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="66"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="音效路徑：" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" x:Name="TxtFrameSound" Padding="4,2" Margin="0,0,4,0"
                                              b:TextBoxBehavior.SelectAllOnFocus="True"
                                              LostFocus="FrameField_Commit" KeyDown="FrameField_KeyDown"/>
+                                    <Button Grid.Column="2" Content="選取..." Padding="8,2"
+                                            ToolTip="選擇音效檔案，會依經典／LF2R 格式自動換算相對路徑"
+                                            Click="BtnBrowseSound_Click"/>
                                 </Grid>
                             </StackPanel>
 
