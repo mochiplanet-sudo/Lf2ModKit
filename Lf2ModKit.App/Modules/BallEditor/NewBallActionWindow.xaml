@@ -1,0 +1,60 @@
+<Window x:Class="Lf2ModKit.App.Modules.BallEditor.NewBallActionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+        Title="新增招式段落"
+        Width="340"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="#1A1A1E"
+        Foreground="#E6E6E6"
+        KeyDown="Window_KeyDown">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
+            <StackPanel>
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="78"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="動作名稱" VerticalAlignment="Center"/>
+                    <TextBox x:Name="TxtActionName" Grid.Column="1" Text="explosion" b:TextBoxBehavior.SelectAllOnFocus="True"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="78"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="64"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="起始影格" VerticalAlignment="Center" ToolTip="建議設在 50 之後，避開 0~49 氣功基礎影格"/>
+                    <TextBox x:Name="TxtStartId" Grid.Column="1" Margin="0,0,8,0" b:TextBoxBehavior.SelectAllOnFocus="True"/>
+                    <TextBlock Grid.Column="2" Text="影格數" VerticalAlignment="Center"/>
+                    <TextBox x:Name="TxtFrameCount" Grid.Column="3" Text="4" b:TextBoxBehavior.SelectAllOnFocus="True"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="1" Background="#222226" BorderBrush="#333337" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="段落類型範本" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,6"/>
+                <RadioButton x:Name="RbBurst" Content="爆發／消散段（state 18，尾格 next 1000）" IsChecked="True" Margin="0,0,0,4"/>
+                <RadioButton x:Name="RbStationary" Content="原地持續／循環（state 15，尾格接回起點）" Margin="0,0,0,4"/>
+                <RadioButton x:Name="RbFlying" Content="飛行循環（state 3000，含 dvx 與 bdy）"/>
+            </StackPanel>
+        </Border>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="取消" Padding="12,5" Margin="0,0,6,0" Click="BtnCancel_Click"/>
+            <Button Content="產生影格" Padding="12,5" Click="BtnConfirm_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

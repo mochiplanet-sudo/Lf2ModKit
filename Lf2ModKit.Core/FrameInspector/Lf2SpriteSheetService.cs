@@ -53,10 +53,23 @@ public sealed class Lf2SpriteSheetService
 
         for (int depth = 0; depth < 5 && !string.IsNullOrEmpty(dir); depth++)
         {
+            string resPngsDir = Path.Combine(dir, "_res_pngs");
+            if (Directory.Exists(resPngsDir) && ResolveSheetFilePath(resPngsDir, firstSheet.Path) != null)
+            {
+                return resPngsDir;
+            }
+
             if (ResolveSheetFilePath(dir, firstSheet.Path) != null)
             {
                 return dir;
             }
+
+            string spriteDir = Path.Combine(dir, "sprite");
+            if (Directory.Exists(spriteDir) && ResolveSheetFilePath(spriteDir, firstSheet.Path) != null)
+            {
+                return spriteDir;
+            }
+
             dir = Path.GetDirectoryName(dir);
         }
 

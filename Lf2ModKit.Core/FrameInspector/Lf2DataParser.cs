@@ -24,7 +24,12 @@ public sealed record Lf2BmpHeader(
     int Resized,
     int DefaultCenterX,
     int DefaultCenterY,
-    IReadOnlyList<Lf2SpriteSheetDef> Sheets
+    IReadOnlyList<Lf2SpriteSheetDef> Sheets,
+    string? WeaponHitSound = null,
+    string? WeaponDropSound = null,
+    string? WeaponBrokenSound = null,
+    int? WeaponHp = null,
+    int? WeaponDropHurt = null
 );
 
 public sealed record Lf2Box(
@@ -59,7 +64,9 @@ public sealed record Lf2Point(
     string? Label = null,
     IReadOnlyList<KeyValuePair<string, string>>? ExtraAttrs = null,
     int? Weaponact = null,
-    int? Cover = null
+    int? Cover = null,
+    int? Action = null,
+    int? Facing = null
 );
 
 public sealed record Lf2Frame(
@@ -82,7 +89,8 @@ public sealed record Lf2Frame(
     IReadOnlyList<Lf2Point> Points,
     int StartLineIndex = -1,
     int EndLineIndex = -1,
-    IReadOnlyList<KeyValuePair<string, int>>? TransitionRefs = null
+    IReadOnlyList<KeyValuePair<string, int>>? TransitionRefs = null,
+    IReadOnlyList<KeyValuePair<string, string>>? ExtraHeaderAttrs = null
 );
 
 public sealed record Lf2ParsedDocument(
@@ -118,6 +126,11 @@ public static class Lf2DataParser
         "catchingact", "caughtact"
     };
 
+    private static readonly HashSet<string> FrameCoreKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pic", "state", "wait", "next", "dvx", "dvy", "dvz", "centerx", "centery", "mp"
+    };
+
     private static readonly HashSet<string> BdyCoreKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "kind", "x", "y", "w", "h"
@@ -136,6 +149,11 @@ public static class Lf2DataParser
     private static readonly HashSet<string> WpointCoreKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "kind", "x", "y", "weaponact", "cover"
+    };
+
+    private static readonly HashSet<string> OpointCoreKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kind", "x", "y", "oid", "action", "facing"
     };
 
     public static Lf2ParsedDocument Parse(string text)
@@ -297,6 +315,11 @@ public static class Lf2DataParser
         int resized = 1;
         int defaultCx = 0;
         int defaultCy = 0;
+        string? weaponHitSound = null;
+        string? weaponDropSound = null;
+        string? weaponBrokenSound = null;
+        int? weaponHp = null;
+        int? weaponDropHurt = null;
         var sheets = new List<Lf2SpriteSheetDef>();
 
         foreach (string raw in lines)
@@ -340,9 +363,39 @@ public static class Lf2DataParser
             {
                 defaultCy = GetInt(lineKv, "default_centery", defaultCy);
             }
+            if (lineKv.TryGetValue("weapon_hit_sound", out var whs) && whs.Count > 0)
+            {
+                weaponHitSound = string.Join(' ', whs);
+            }
+            if (lineKv.TryGetValue("weapon_drop_sound", out var wds) && wds.Count > 0)
+            {
+                weaponDropSound = string.Join(' ', wds);
+            }
+            if (lineKv.TryGetValue("weapon_broken_sound", out var wbs) && wbs.Count > 0)
+            {
+                weaponBrokenSound = string.Join(' ', wbs);
+            }
+            if (lineKv.ContainsKey("weapon_hp"))
+            {
+                weaponHp = GetNullableInt(lineKv, "weapon_hp");
+            }
+            if (lineKv.ContainsKey("weapon_drop_hurt"))
+            {
+                weaponDropHurt = GetNullableInt(lineKv, "weapon_drop_hurt");
+            }
         }
 
-        return new Lf2BmpHeader(name, resized, defaultCx, defaultCy, sheets);
+        return new Lf2BmpHeader(
+            Name: name,
+            Resized: resized,
+            DefaultCenterX: defaultCx,
+            DefaultCenterY: defaultCy,
+            Sheets: sheets,
+            WeaponHitSound: weaponHitSound,
+            WeaponDropSound: weaponDropSound,
+            WeaponBrokenSound: weaponBrokenSound,
+            WeaponHp: weaponHp,
+            WeaponDropHurt: weaponDropHurt);
     }
 
     private static Lf2Frame ParseClassicFrame(
@@ -480,6 +533,7 @@ public static class Lf2DataParser
         int endLine)
     {
         var transitions = CollectTransitionRefs(kv, itrs, points);
+        var extraHeaderAttrs = CollectExtraAttrs(kv, FrameCoreKeys);
 
         return new Lf2Frame(
             Id: id,
@@ -501,7 +555,8 @@ public static class Lf2DataParser
             Points: points,
             StartLineIndex: startLine,
             EndLineIndex: endLine,
-            TransitionRefs: transitions
+            TransitionRefs: transitions,
+            ExtraHeaderAttrs: extraHeaderAttrs
         );
     }
 
@@ -515,7 +570,7 @@ public static class Lf2DataParser
 
         void TryAdd(string key, int val)
         {
-            if (val <= 0 || val == 999) return;
+            if (val <= 0 || val == 999 || val == 1000) return;
             if (seen.Add((key, val)))
             {
                 refs.Add(new KeyValuePair<string, int>(key, val));
@@ -632,6 +687,7 @@ public static class Lf2DataParser
                 break;
 
             case "wpoint":
+            {
                 int? wact = GetNullableInt(kv, "weaponact");
                 int? cover = GetNullableInt(kv, "cover");
                 points.Add(new Lf2Point(
@@ -646,8 +702,10 @@ public static class Lf2DataParser
                     Cover: cover
                 ));
                 break;
+            }
 
             case "cpoint":
+            {
                 int ckind = GetInt(kv, "kind", 1);
                 points.Add(new Lf2Point(
                     Tag: "c",
@@ -658,9 +716,13 @@ public static class Lf2DataParser
                     ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
                 ));
                 break;
+            }
 
             case "opoint":
+            {
                 int? oid = GetNullableInt(kv, "oid");
+                int? action = GetNullableInt(kv, "action");
+                int? facing = GetNullableInt(kv, "facing");
                 points.Add(new Lf2Point(
                     Tag: "o",
                     X: GetDouble(kv, "x", 0),
@@ -668,9 +730,12 @@ public static class Lf2DataParser
                     Kind: GetInt(kv, "kind", 1),
                     SubValue: oid,
                     Label: oid.HasValue ? $"o:{oid}" : "o",
-                    ExtraAttrs: CollectExtraAttrs(kv, PointCoreKeys)
+                    ExtraAttrs: CollectExtraAttrs(kv, OpointCoreKeys),
+                    Action: action,
+                    Facing: facing
                 ));
                 break;
+            }
         }
     }
 

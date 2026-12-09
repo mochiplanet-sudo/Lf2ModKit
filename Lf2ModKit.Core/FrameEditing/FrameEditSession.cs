@@ -37,7 +37,9 @@ public sealed record BatchApplyOptions(
     bool ApplyBloodPoints,
     bool ApplyWeaponPoints,
     bool FilterWeaponPointsByCategory,
-    bool ApplyWait
+    bool ApplyWait,
+    bool ApplyItrs = false,
+    bool ApplyItrStatsOnly = false
 );
 
 public sealed record FrameClipboardItem(
@@ -381,6 +383,48 @@ public sealed class FrameEditSession
                 changed = true;
             }
 
+            if (options.ApplyItrs)
+            {
+                var clonedItrs = src.Itrs
+                    .Select(it => it with { ExtraAttrs = it.ExtraAttrs?.ToList() })
+                    .ToList();
+                next = next with { Itrs = clonedItrs };
+                changed = true;
+            }
+            else if (options.ApplyItrStatsOnly && src.Itrs.Count > 0 && next.Itrs.Count > 0)
+            {
+                var patchedItrs = next.Itrs.ToList();
+                bool itrStatsChanged = false;
+                for (int k = 0; k < patchedItrs.Count; k++)
+                {
+                    Lf2Box dstBox = patchedItrs[k];
+                    Lf2Box tpl = src.Itrs[Math.Min(k, src.Itrs.Count - 1)];
+                    Lf2Box updatedBox = dstBox with
+                    {
+                        Kind = tpl.Kind,
+                        Dvx = tpl.Dvx,
+                        Dvy = tpl.Dvy,
+                        Fall = tpl.Fall,
+                        Injury = tpl.Injury,
+                        Bdefend = tpl.Bdefend,
+                        Arest = tpl.Arest,
+                        Vrest = tpl.Vrest,
+                        Effect = tpl.Effect,
+                        Zwidth = tpl.Zwidth
+                    };
+                    if (!Equals(dstBox, updatedBox))
+                    {
+                        patchedItrs[k] = updatedBox;
+                        itrStatsChanged = true;
+                    }
+                }
+                if (itrStatsChanged)
+                {
+                    next = next with { Itrs = patchedItrs };
+                    changed = true;
+                }
+            }
+
             if (options.ApplyBloodPoints || options.ApplyWeaponPoints)
             {
                 var pts = next.Points.ToList();
@@ -530,7 +574,6 @@ public sealed class FrameEditSession
                 int newId;
                 if (!usedIds.Contains(item.OriginalId))
                 {
-                    // 剪下後原編號已不在檔案中時直接保留原編號，貼入即完成搬移
                     newId = item.OriginalId;
                 }
                 else
@@ -568,6 +611,7 @@ public sealed class FrameEditSession
 
                 if (item.OriginalNext > 0 &&
                     item.OriginalNext != 999 &&
+                    item.OriginalNext != 1000 &&
                     idMap.TryGetValue(item.OriginalNext, out int remappedNext) &&
                     remappedNext != item.OriginalNext)
                 {
@@ -745,6 +789,38 @@ public sealed class FrameEditSession
         Document = Document with { Frames = frames };
     }
 
+    public bool CommitHeaderMutation(
+        Lf2BmpHeader updatedHeader,
+        bool pushUndo,
+        out string? errorMessage)
+    {
+        errorMessage = null;
+        if (Document == null || CurrentRawText == null)
+        {
+            errorMessage = "尚未載入檔案。";
+            return false;
+        }
+
+        try
+        {
+            if (pushUndo)
+            {
+                PushUndoSnapshot();
+            }
+
+            string patchedText = Lf2FramePatcher.PatchBmpHeader(CurrentRawText, Document, updatedHeader);
+            CurrentRawText = patchedText;
+            Document = Lf2DataParser.Parse(patchedText);
+            RebuildFrameIndex();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"頭檔局部更新失敗：{ex.Message}";
+            return false;
+        }
+    }
+
     public bool CommitFrameMutation(
         Lf2Frame updatedFrame,
         bool pushUndo,
@@ -773,6 +849,58 @@ public sealed class FrameEditSession
         catch (Exception ex)
         {
             errorMessage = $"局部更新失敗：{ex.Message}";
+            return false;
+        }
+    }
+
+    public string? PeekUndoSnapshot() => _undoStack.Count > 0 ? _undoStack.Peek() : null;
+
+    public void RollbackLastUndoSnapshot()
+    {
+        if (_undoStack.Count == 0) return;
+        CurrentRawText = _undoStack.Pop();
+        Document = Lf2DataParser.Parse(CurrentRawText);
+        RebuildFrameIndex();
+    }
+
+    public bool CommitMultiFrameMutation(
+        IReadOnlyList<Lf2Frame> updatedFrames,
+        bool pushUndo,
+        out string? errorMessage)
+    {
+        errorMessage = null;
+        if (Document == null || CurrentRawText == null)
+        {
+            errorMessage = "尚未載入檔案。";
+            return false;
+        }
+
+        if (updatedFrames.Count == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (pushUndo)
+            {
+                PushUndoSnapshot();
+            }
+
+            string workingText = CurrentRawText;
+            foreach (Lf2Frame f in updatedFrames.OrderByDescending(x => x.StartLineIndex))
+            {
+                workingText = Lf2FramePatcher.PatchFrame(workingText, Document, f);
+            }
+
+            CurrentRawText = workingText;
+            Document = Lf2DataParser.Parse(workingText);
+            RebuildFrameIndex();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"多格局部更新失敗：{ex.Message}";
             return false;
         }
     }
@@ -900,7 +1028,9 @@ public sealed class FrameEditSession
                 Y: py,
                 Kind: 1,
                 SubValue: 0,
-                Label: "o:0"),
+                Label: "o:0",
+                Action: 0,
+                Facing: 1),
             _ => new Lf2Point(Tag: tag, X: px, Y: py, Label: tag)
         };
 

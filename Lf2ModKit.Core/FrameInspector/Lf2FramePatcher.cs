@@ -10,6 +10,16 @@ public static class Lf2FramePatcher
         "bpoint:", "wpoint:", "bdy:", "itr:", "cpoint:", "opoint:"
     };
 
+    private static readonly HashSet<string> StandardHeaderKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pic", "state", "wait", "next", "dvx", "dvy", "dvz", "centerx", "centery", "mp"
+    };
+
+    private static readonly HashSet<string> OpointHandledKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "oid", "action", "facing"
+    };
+
     private static readonly Regex RemasterStartLineRegex = new(
         @"^<f\s+(\d+)(?:\s+(.*))?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -18,10 +28,222 @@ public static class Lf2FramePatcher
         @"^<frame>\s+(\d+)(?:\s+(.*))?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    private static readonly Regex FileLineRegex = new(
+        @"^file\((\d+)-(\d+)\):?",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private static readonly string[] RemasteredHeaderOrder =
     [
         "pic", "state", "wait", "next", "dvx", "dvy", "dvz", "centerx", "centery"
     ];
+
+    public static string PatchBmpHeader(string sourceText, Lf2ParsedDocument doc, Lf2BmpHeader updatedHeader)
+    {
+        string nl = sourceText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = sourceText
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n')
+            .ToList();
+
+        bool isRemastered = doc.Format == Lf2DataFormat.Remastered;
+        string startTag = isRemastered ? "<bmp" : "<bmp_begin>";
+        string endTag = isRemastered ? "bmp>" : "<bmp_end>";
+
+        int startIdx = lines.FindIndex(l => l.Trim().Equals(startTag, StringComparison.OrdinalIgnoreCase));
+        if (startIdx < 0)
+        {
+            throw new InvalidOperationException($"找不到 {startTag} 標頭區塊，無法局部更新。");
+        }
+
+        int endIdx = -1;
+        for (int i = startIdx + 1; i < lines.Count; i++)
+        {
+            if (lines[i].Trim().Equals(endTag, StringComparison.OrdinalIgnoreCase))
+            {
+                endIdx = i;
+                break;
+            }
+        }
+
+        if (endIdx < 0)
+        {
+            throw new InvalidOperationException($"找不到 {endTag} 結束標籤，無法局部更新。");
+        }
+
+        var bodyLines = lines.GetRange(startIdx + 1, endIdx - startIdx - 1);
+        string indent = DetectBmpLineIndent(bodyLines, isRemastered);
+
+        UpsertBmpLine(bodyLines, "name", string.IsNullOrWhiteSpace(updatedHeader.Name) ? "Unknown" : updatedHeader.Name.Trim(), isRemastered, indent, keepIfMissing: true);
+        UpsertBmpIntLine(bodyLines, "resized", Math.Max(1, updatedHeader.Resized), isRemastered, indent, removeIfNullOrZero: false, insertIfMissing: updatedHeader.Resized > 1);
+        UpsertBmpIntLine(bodyLines, "default_centerx", updatedHeader.DefaultCenterX, isRemastered, indent, removeIfNullOrZero: false, insertIfMissing: updatedHeader.DefaultCenterX != 0);
+        UpsertBmpIntLine(bodyLines, "default_centery", updatedHeader.DefaultCenterY, isRemastered, indent, removeIfNullOrZero: false, insertIfMissing: updatedHeader.DefaultCenterY != 0);
+
+        UpsertBmpNullableIntLine(bodyLines, "weapon_hp", updatedHeader.WeaponHp, isRemastered, indent);
+        UpsertBmpNullableIntLine(bodyLines, "weapon_drop_hurt", updatedHeader.WeaponDropHurt, isRemastered, indent);
+        UpsertBmpOptionalStringLine(bodyLines, "weapon_hit_sound", updatedHeader.WeaponHitSound, isRemastered, indent);
+        UpsertBmpOptionalStringLine(bodyLines, "weapon_drop_sound", updatedHeader.WeaponDropSound, isRemastered, indent);
+        UpsertBmpOptionalStringLine(bodyLines, "weapon_broken_sound", updatedHeader.WeaponBrokenSound, isRemastered, indent);
+
+        int removeCount = endIdx - startIdx - 1;
+        lines.RemoveRange(startIdx + 1, removeCount);
+        lines.InsertRange(startIdx + 1, bodyLines);
+
+        return string.Join(nl, lines);
+    }
+
+    private static string DetectBmpLineIndent(List<string> bodyLines, bool isRemastered)
+    {
+        foreach (string raw in bodyLines)
+        {
+            string t = raw.Trim();
+            if (string.IsNullOrEmpty(t) || t.StartsWith("//", StringComparison.Ordinal) || FileLineRegex.IsMatch(t))
+                continue;
+            int leading = raw.Length - raw.TrimStart().Length;
+            return leading > 0 ? raw[..leading] : string.Empty;
+        }
+        return isRemastered ? string.Empty : "  ";
+    }
+
+    private static int FindBmpKeyLineIndex(List<string> bodyLines, string key, bool isRemastered)
+    {
+        for (int i = 0; i < bodyLines.Count; i++)
+        {
+            string t = bodyLines[i].Trim();
+            if (string.IsNullOrEmpty(t) || t.StartsWith("//", StringComparison.Ordinal) || FileLineRegex.IsMatch(t))
+                continue;
+
+            if (isRemastered)
+            {
+                if (t.StartsWith(key + " ", StringComparison.OrdinalIgnoreCase) ||
+                    t.Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+            else
+            {
+                if (t.StartsWith(key + ":", StringComparison.OrdinalIgnoreCase) ||
+                    t.StartsWith(key + " ", StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static string FormatBmpKeyValue(string indent, string key, string value, bool isRemastered) =>
+        isRemastered ? $"{indent}{key} {value}" : $"{indent}{key}: {value}";
+
+    private static void UpsertBmpLine(
+        List<string> bodyLines,
+        string key,
+        string value,
+        bool isRemastered,
+        string defaultIndent,
+        bool keepIfMissing)
+    {
+        int idx = FindBmpKeyLineIndex(bodyLines, key, isRemastered);
+        if (idx >= 0)
+        {
+            int leading = bodyLines[idx].Length - bodyLines[idx].TrimStart().Length;
+            string lineIndent = leading > 0 ? bodyLines[idx][..leading] : string.Empty;
+            bodyLines[idx] = FormatBmpKeyValue(lineIndent, key, value, isRemastered);
+            return;
+        }
+
+        if (keepIfMissing)
+        {
+            bodyLines.Add(FormatBmpKeyValue(defaultIndent, key, value, isRemastered));
+        }
+    }
+
+    private static void UpsertBmpIntLine(
+        List<string> bodyLines,
+        string key,
+        int value,
+        bool isRemastered,
+        string defaultIndent,
+        bool removeIfNullOrZero,
+        bool insertIfMissing)
+    {
+        int idx = FindBmpKeyLineIndex(bodyLines, key, isRemastered);
+        string strVal = value.ToString(CultureInfo.InvariantCulture);
+
+        if (idx >= 0)
+        {
+            if (removeIfNullOrZero && value == 0)
+            {
+                bodyLines.RemoveAt(idx);
+                return;
+            }
+
+            int leading = bodyLines[idx].Length - bodyLines[idx].TrimStart().Length;
+            string lineIndent = leading > 0 ? bodyLines[idx][..leading] : string.Empty;
+            bodyLines[idx] = FormatBmpKeyValue(lineIndent, key, strVal, isRemastered);
+            return;
+        }
+
+        if (insertIfMissing && (!removeIfNullOrZero || value != 0))
+        {
+            bodyLines.Add(FormatBmpKeyValue(defaultIndent, key, strVal, isRemastered));
+        }
+    }
+
+    private static void UpsertBmpNullableIntLine(
+        List<string> bodyLines,
+        string key,
+        int? value,
+        bool isRemastered,
+        string defaultIndent)
+    {
+        int idx = FindBmpKeyLineIndex(bodyLines, key, isRemastered);
+        if (!value.HasValue)
+        {
+            if (idx >= 0) bodyLines.RemoveAt(idx);
+            return;
+        }
+
+        string strVal = value.Value.ToString(CultureInfo.InvariantCulture);
+        if (idx >= 0)
+        {
+            int leading = bodyLines[idx].Length - bodyLines[idx].TrimStart().Length;
+            string lineIndent = leading > 0 ? bodyLines[idx][..leading] : string.Empty;
+            bodyLines[idx] = FormatBmpKeyValue(lineIndent, key, strVal, isRemastered);
+        }
+        else
+        {
+            bodyLines.Add(FormatBmpKeyValue(defaultIndent, key, strVal, isRemastered));
+        }
+    }
+
+    private static void UpsertBmpOptionalStringLine(
+        List<string> bodyLines,
+        string key,
+        string? value,
+        bool isRemastered,
+        string defaultIndent)
+    {
+        int idx = FindBmpKeyLineIndex(bodyLines, key, isRemastered);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            if (idx >= 0) bodyLines.RemoveAt(idx);
+            return;
+        }
+
+        string trimmed = value.Trim();
+        if (idx >= 0)
+        {
+            int leading = bodyLines[idx].Length - bodyLines[idx].TrimStart().Length;
+            string lineIndent = leading > 0 ? bodyLines[idx][..leading] : string.Empty;
+            bodyLines[idx] = FormatBmpKeyValue(lineIndent, key, trimmed, isRemastered);
+        }
+        else
+        {
+            bodyLines.Add(FormatBmpKeyValue(defaultIndent, key, trimmed, isRemastered));
+        }
+    }
 
     public static string PatchFrame(string sourceText, Lf2ParsedDocument doc, Lf2Frame updatedFrame)
     {
@@ -198,6 +420,42 @@ public static class Lf2FramePatcher
 
         UpsertRemasteredInt(pairs, "mp", frame.Mp, keepZeroIfPresent: true, insertIfMissingAndZero: false, appendAtEnd: true);
 
+        if (frame.ExtraHeaderAttrs != null)
+        {
+            var desiredKeys = new HashSet<string>(
+                frame.ExtraHeaderAttrs.Select(x => x.Key),
+                StringComparer.OrdinalIgnoreCase);
+
+            for (int p = pairs.Count - 1; p >= 0; p--)
+            {
+                string k = pairs[p].Key;
+                if (!StandardHeaderKeys.Contains(k) && !desiredKeys.Contains(k))
+                {
+                    pairs.RemoveAt(p);
+                }
+            }
+
+            foreach (var attr in frame.ExtraHeaderAttrs)
+            {
+                if (string.IsNullOrWhiteSpace(attr.Key) || string.IsNullOrWhiteSpace(attr.Value))
+                    continue;
+
+                int existingIdx = pairs.FindIndex(p => p.Key.Equals(attr.Key, StringComparison.OrdinalIgnoreCase));
+                if (existingIdx >= 0)
+                {
+                    pairs[existingIdx] = (attr.Key, attr.Value);
+                }
+                else
+                {
+                    int mpIdx = pairs.FindIndex(p => p.Key.Equals("mp", StringComparison.OrdinalIgnoreCase));
+                    if (mpIdx >= 0)
+                        pairs.Insert(mpIdx, (attr.Key, attr.Value));
+                    else
+                        pairs.Add((attr.Key, attr.Value));
+                }
+            }
+        }
+
         var outTokens = new List<string>(pairs.Count * 2);
         foreach (var (key, value) in pairs)
         {
@@ -302,7 +560,10 @@ public static class Lf2FramePatcher
         parts.Add("y");
         parts.Add(FormatCoord(pt.Y));
 
-        if (string.Equals(pt.Tag, "w", StringComparison.OrdinalIgnoreCase))
+        bool isWpoint = string.Equals(pt.Tag, "w", StringComparison.OrdinalIgnoreCase);
+        bool isOpoint = string.Equals(pt.Tag, "o", StringComparison.OrdinalIgnoreCase);
+
+        if (isWpoint)
         {
             int? weaponact = pt.Weaponact ?? pt.SubValue;
             if (weaponact.HasValue)
@@ -317,11 +578,32 @@ public static class Lf2FramePatcher
                 parts.Add(pt.Cover.Value.ToString(CultureInfo.InvariantCulture));
             }
         }
+        else if (isOpoint)
+        {
+            if (pt.Action.HasValue)
+            {
+                parts.Add("action");
+                parts.Add(pt.Action.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (pt.SubValue.HasValue)
+            {
+                parts.Add("oid");
+                parts.Add(pt.SubValue.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (pt.Facing.HasValue)
+            {
+                parts.Add("facing");
+                parts.Add(pt.Facing.Value.ToString(CultureInfo.InvariantCulture));
+            }
+        }
 
         if (pt.ExtraAttrs != null)
         {
             foreach (var attr in pt.ExtraAttrs)
             {
+                if (isOpoint && OpointHandledKeys.Contains(attr.Key)) continue;
                 parts.Add(attr.Key);
                 parts.Add(attr.Value);
             }
@@ -458,7 +740,10 @@ public static class Lf2FramePatcher
         PatchClassicHeaderLines(headerRawLines, frame);
         foreach (string h in headerRawLines)
         {
-            result.Add(h);
+            if (!string.IsNullOrWhiteSpace(h))
+            {
+                result.Add(h);
+            }
         }
 
         foreach (string p in preservedLines)
@@ -519,6 +804,54 @@ public static class Lf2FramePatcher
         PatchClassicField(headerRawLines, "centerx", frame.CenterX, insertIfMissing: true);
         PatchClassicField(headerRawLines, "centery", frame.CenterY, insertIfMissing: true);
         PatchClassicField(headerRawLines, "mp", frame.Mp, insertIfMissing: frame.Mp != 0);
+
+        if (frame.ExtraHeaderAttrs != null)
+        {
+            var desiredKeys = new HashSet<string>(
+                frame.ExtraHeaderAttrs.Select(x => x.Key),
+                StringComparer.OrdinalIgnoreCase);
+
+            var anyKeyRegex = new Regex(@"\b([A-Za-z0-9_]+):\s*\S+", RegexOptions.Compiled);
+            for (int i = 0; i < headerRawLines.Count; i++)
+            {
+                headerRawLines[i] = anyKeyRegex.Replace(headerRawLines[i], m =>
+                {
+                    string k = m.Groups[1].Value;
+                    if (StandardHeaderKeys.Contains(k) || desiredKeys.Contains(k))
+                        return m.Value;
+                    return string.Empty;
+                });
+                headerRawLines[i] = Regex.Replace(headerRawLines[i], @"[ ]{3,}", "  ").TrimEnd();
+            }
+
+            foreach (var attr in frame.ExtraHeaderAttrs)
+            {
+                if (string.IsNullOrWhiteSpace(attr.Key) || string.IsNullOrWhiteSpace(attr.Value))
+                    continue;
+
+                var keyRx = new Regex($@"\b{Regex.Escape(attr.Key)}:\s*\S+", RegexOptions.IgnoreCase);
+                string repl = $"{attr.Key}: {attr.Value}";
+                bool replaced = false;
+
+                for (int i = 0; i < headerRawLines.Count; i++)
+                {
+                    if (keyRx.IsMatch(headerRawLines[i]))
+                    {
+                        headerRawLines[i] = keyRx.Replace(headerRawLines[i], repl, 1);
+                        replaced = true;
+                        break;
+                    }
+                }
+
+                if (!replaced)
+                {
+                    int targetLine = Math.Max(0, headerRawLines.Count - 1);
+                    headerRawLines[targetLine] = string.IsNullOrWhiteSpace(headerRawLines[targetLine])
+                        ? $"   {repl}"
+                        : $"{headerRawLines[targetLine]}  {repl}";
+                }
+            }
+        }
     }
 
     private static void PatchClassicField(List<string> headerRawLines, string key, int value, bool insertIfMissing)
@@ -558,17 +891,27 @@ public static class Lf2FramePatcher
         parts.Add($"x: {FormatCoord(pt.X)}");
         parts.Add($"y: {FormatCoord(pt.Y)}");
 
-        if (string.Equals(pt.Tag, "w", StringComparison.OrdinalIgnoreCase))
+        bool isWpoint = string.Equals(pt.Tag, "w", StringComparison.OrdinalIgnoreCase);
+        bool isOpoint = string.Equals(pt.Tag, "o", StringComparison.OrdinalIgnoreCase);
+
+        if (isWpoint)
         {
             int? weaponact = pt.Weaponact ?? pt.SubValue;
             if (weaponact.HasValue) parts.Add($"weaponact: {weaponact.Value}");
             if (pt.Cover.HasValue) parts.Add($"cover: {pt.Cover.Value}");
+        }
+        else if (isOpoint)
+        {
+            if (pt.Action.HasValue) parts.Add($"action: {pt.Action.Value}");
+            if (pt.SubValue.HasValue) parts.Add($"oid: {pt.SubValue.Value}");
+            if (pt.Facing.HasValue) parts.Add($"facing: {pt.Facing.Value}");
         }
 
         if (pt.ExtraAttrs != null)
         {
             foreach (var attr in pt.ExtraAttrs)
             {
+                if (isOpoint && OpointHandledKeys.Contains(attr.Key)) continue;
                 parts.Add($"{attr.Key}: {attr.Value}");
             }
         }
