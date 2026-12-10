@@ -21,6 +21,8 @@ namespace Lf2ModKit.App.Modules.CharacterEditor;
 
 public partial class CharacterEditorView : UserControl
 {
+    private const string MultiValueMarker = "(多值)";
+
     private static readonly Brush ActiveBtnBg = CreateFrozenBrush(0x3A, 0x3A, 0x46);
     private static readonly Brush ActiveBtnBorder = CreateFrozenBrush(0x56, 0x9C, 0xD6);
     private static readonly Brush BodyTitleBrush = CreateFrozenBrush(0x4F, 0xC3, 0xF7);
@@ -49,13 +51,6 @@ public partial class CharacterEditorView : UserControl
         public Visibility ImageVisibility => Thumbnail != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private sealed class BatchTargetCheckEntry
-    {
-        public int FrameIndex { get; init; }
-        public string Label { get; init; } = string.Empty;
-        public bool IsSelected { get; set; }
-    }
-
     private readonly Lf2SpriteSheetService _spriteService = new();
     private readonly ExternalOverlayAssetService _overlayAssetService = new();
     private readonly FrameEditSession _session = new();
@@ -63,6 +58,7 @@ public partial class CharacterEditorView : UserControl
 
     private readonly Dictionary<(string TxtPath, string? RootDir, int FrameId), BitmapImage?> _weaponBitmapCache = new();
     private readonly Dictionary<int, SheetPreviewGroup> _sheetPickerCache = new();
+    private readonly Dictionary<TextBox, string> _loadedFieldSnapshots = new();
     private readonly List<WeaponCatalogItem> _weaponCatalog = new();
     private readonly List<FrameClipboardItem> _frameClipboard = new();
     private readonly Stack<int> _navHistory = new();
@@ -71,6 +67,7 @@ public partial class CharacterEditorView : UserControl
     private string? _lastScannedWeaponDir;
     private string? _lastSavedTxtPath;
     private double _currentDrawScale = 1.0;
+    private int _loadedWpointCoverSnapshot = -2;
 
     private DispatcherTimer? _playTimer;
     private int _playTickCountdown;
@@ -118,11 +115,7 @@ public partial class CharacterEditorView : UserControl
         StopPlayback();
     }
 
-    private void CloseAllPopups()
-    {
-        PopupIncomingSources.IsOpen = false;
-        PopupBatchApply.IsOpen = false;
-    }
+    private void CloseAllPopups() => PopupIncomingSources.IsOpen = false;
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
     {
@@ -488,7 +481,7 @@ public partial class CharacterEditorView : UserControl
             if (confirm != MessageBoxResult.Yes) return;
         }
 
-        int? prevFrameId = ListFrames.SelectedItem is FrameListEntry curEntry ? curEntry.Id : null;
+        int? prevFrameId = _session.GetFrame(GetPrimarySelectedFrameIndex())?.Id;
         LoadCharacterTxt(_session.LoadedTxtPath, preserveViewState: true, targetFrameId: prevFrameId);
     }
 
@@ -746,63 +739,7 @@ public partial class CharacterEditorView : UserControl
         }
     }
 
-    private void PopulateFrameList(int selectIndex)
-    {
-        if (_session.Document == null) return;
-        var entries = new List<FrameListEntry>(_session.Document.Frames.Count);
-        foreach (Lf2Frame f in _session.Document.Frames)
-        {
-            entries.Add(new FrameListEntry(f.Id, $"{f.Id,3} {f.DisplayName} (p:{f.Pic})"));
-        }
-
-        _suppressListSelection = true;
-        ListFrames.ItemsSource = entries;
-        ListFrames.SelectedIndex = Math.Clamp(selectIndex, 0, entries.Count - 1);
-        _suppressListSelection = false;
-    }
-
-    private void RefreshCurrentFrameListEntry()
-    {
-        int idx = ListFrames.SelectedIndex;
-        Lf2Frame? f = _session.GetFrame(idx);
-        if (f == null || ListFrames.ItemsSource is not List<FrameListEntry> entries || idx >= entries.Count)
-            return;
-
-        _suppressListSelection = true;
-        entries[idx] = new FrameListEntry(f.Id, $"{f.Id,3} {f.DisplayName} (p:{f.Pic})");
-        ListFrames.Items.Refresh();
-        ListFrames.SelectedIndex = idx;
-        _suppressListSelection = false;
-    }
-
-    private void UpdateSessionUiState()
-    {
-        if (_session.LoadedTxtPath != null)
-        {
-            string fileName = Path.GetFileName(_session.LoadedTxtPath);
-            string? parentDir = Path.GetFileName(Path.GetDirectoryName(_session.LoadedTxtPath));
-            string shortPath = string.IsNullOrEmpty(parentDir) ? fileName : $@"..\{parentDir}\{fileName}";
-            TxtFilePath.Text = _session.IsDirty ? $"*[已修改] {shortPath}" : shortPath;
-            TxtFilePath.ToolTip = _session.LoadedTxtPath;
-        }
-
-        int selCount = ListFrames.SelectedItems.Count;
-        int effectiveCount = Math.Max(selCount, ListFrames.SelectedIndex >= 0 ? 1 : 0);
-        bool hasDoc = _session.Document != null && effectiveCount > 0;
-        int totalFrames = _session.Document?.Frames.Count ?? 0;
-
-        BtnUndo.IsEnabled = _session.CanUndo;
-        BtnRedo.IsEnabled = _session.CanRedo;
-        BtnNavBack.IsEnabled = hasDoc;
-        BtnBatchApply.IsEnabled = hasDoc && totalFrames > 1;
-
-        BtnCopyFrames.IsEnabled = hasDoc;
-        BtnCutFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
-        BtnPasteFrames.IsEnabled = _session.Document != null && _frameClipboard.Count > 0;
-        BtnDeleteFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
-    }
-
-    // === 影格清單 複製 / 剪下 / 貼上 / 刪除 ===
+    // === 影格清單多選與選取狀態保留 ===
 
     private List<int> GetSelectedFrameIndices()
     {
@@ -827,6 +764,127 @@ public partial class CharacterEditorView : UserControl
         indices.Sort();
         return indices;
     }
+
+    private int GetPrimarySelectedFrameIndex()
+    {
+        if (ListFrames.ItemsSource is List<FrameListEntry> entries && ListFrames.SelectedItems.Count > 0)
+        {
+            if (ListFrames.SelectedItems[^1] is FrameListEntry lastEntry)
+            {
+                int idx = entries.IndexOf(lastEntry);
+                if (idx >= 0) return idx;
+            }
+        }
+        return ListFrames.SelectedIndex;
+    }
+
+    private List<Lf2Frame> GetSelectedFrames(out List<int> indices, out int primaryIndex)
+    {
+        indices = GetSelectedFrameIndices();
+        primaryIndex = GetPrimarySelectedFrameIndex();
+        if (_session.Document == null) return [];
+
+        if (primaryIndex < 0 && indices.Count > 0) primaryIndex = indices[^1];
+        return indices
+            .Where(i => i >= 0 && i < _session.Document.Frames.Count)
+            .Select(i => _session.Document.Frames[i])
+            .ToList();
+    }
+
+    private void PopulateFrameList(int selectIndex) =>
+        PopulateFrameList([selectIndex], selectIndex);
+
+    private void PopulateFrameList(IReadOnlyList<int> selectedIndices, int primaryIndex)
+    {
+        if (_session.Document == null) return;
+        var entries = _session.Document.Frames
+            .Select(f => new FrameListEntry(f.Id, FormatFrameListText(f)))
+            .ToList();
+
+        _suppressListSelection = true;
+        ListFrames.ItemsSource = entries;
+        RestoreSelectionInternal(entries, selectedIndices, primaryIndex);
+        _suppressListSelection = false;
+    }
+
+    private void RestoreSelectionInternal(List<FrameListEntry> entries, IReadOnlyList<int> selectedIndices, int primaryIndex)
+    {
+        if (entries.Count == 0) return;
+        ListFrames.SelectedItems.Clear();
+
+        var valid = selectedIndices.Where(i => i >= 0 && i < entries.Count).Distinct().ToList();
+        if (valid.Count == 0) valid.Add(Math.Clamp(primaryIndex, 0, entries.Count - 1));
+
+        int clampedPrimary = valid.Contains(primaryIndex) ? primaryIndex : valid[^1];
+        foreach (int idx in valid)
+        {
+            if (idx != clampedPrimary) ListFrames.SelectedItems.Add(entries[idx]);
+        }
+        ListFrames.SelectedItems.Add(entries[clampedPrimary]);
+    }
+
+    private static string FormatFrameListText(Lf2Frame f) =>
+        $"{f.Id,3} {f.DisplayName} (p:{f.Pic})";
+
+    private void RefreshFrameListEntries(IReadOnlyList<int> indicesToRefresh)
+    {
+        if (_session.Document == null || ListFrames.ItemsSource is not List<FrameListEntry> entries) return;
+
+        var selected = GetSelectedFrameIndices();
+        int primary = GetPrimarySelectedFrameIndex();
+
+        _suppressListSelection = true;
+        foreach (int idx in indicesToRefresh)
+        {
+            if (idx >= 0 && idx < entries.Count && idx < _session.Document.Frames.Count)
+            {
+                Lf2Frame f = _session.Document.Frames[idx];
+                entries[idx] = new FrameListEntry(f.Id, FormatFrameListText(f));
+            }
+        }
+        ListFrames.Items.Refresh();
+        RestoreSelectionInternal(entries, selected, primary);
+        _suppressListSelection = false;
+    }
+
+    private void UpdateSessionUiState()
+    {
+        if (_session.LoadedTxtPath != null)
+        {
+            string fileName = Path.GetFileName(_session.LoadedTxtPath);
+            string? parentDir = Path.GetFileName(Path.GetDirectoryName(_session.LoadedTxtPath));
+            string shortPath = string.IsNullOrEmpty(parentDir) ? fileName : $@"..\{parentDir}\{fileName}";
+            TxtFilePath.Text = _session.IsDirty ? $"*[已修改] {shortPath}" : shortPath;
+            TxtFilePath.ToolTip = _session.LoadedTxtPath;
+        }
+
+        var selected = GetSelectedFrameIndices();
+        int effectiveCount = selected.Count;
+        bool hasDoc = _session.Document != null && effectiveCount > 0;
+        int totalFrames = _session.Document?.Frames.Count ?? 0;
+
+        BtnUndo.IsEnabled = _session.CanUndo;
+        BtnRedo.IsEnabled = _session.CanRedo;
+        BtnNavBack.IsEnabled = hasDoc;
+
+        BtnCopyFrames.IsEnabled = hasDoc;
+        BtnCutFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
+        BtnPasteFrames.IsEnabled = _session.Document != null && _frameClipboard.Count > 0;
+        BtnDeleteFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
+
+        if (_session.Document != null && effectiveCount > 1)
+        {
+            var ids = selected.Select(i => _session.Document.Frames[i].Id);
+            BannerMultiSelect.Visibility = Visibility.Visible;
+            TxtMultiSelectHint.Text = $"已多選 {effectiveCount} 格（{FormatFrameIdList(ids)}）：編輯欄位或操作元件將同步覆寫至全部選取格。";
+        }
+        else
+        {
+            BannerMultiSelect.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // === 影格清單 複製 / 剪下 / 貼上 / 刪除 ===
 
     private void BtnCopyFrames_Click(object sender, RoutedEventArgs e) => CopySelectedFrames();
     private void BtnCutFrames_Click(object sender, RoutedEventArgs e) => CutSelectedFrames();
@@ -908,22 +966,7 @@ public partial class CharacterEditorView : UserControl
             return;
         }
 
-        PopulateFrameList(pastedIndices[0]);
-
-        if (pastedIndices.Count > 1 && ListFrames.ItemsSource is List<FrameListEntry> entries)
-        {
-            _suppressListSelection = true;
-            ListFrames.SelectedItems.Clear();
-            foreach (int pidx in pastedIndices)
-            {
-                if (pidx >= 0 && pidx < entries.Count)
-                {
-                    ListFrames.SelectedItems.Add(entries[pidx]);
-                }
-            }
-            _suppressListSelection = false;
-        }
-
+        PopulateFrameList(pastedIndices, pastedIndices[0]);
         if (ListFrames.SelectedItem != null)
         {
             ListFrames.ScrollIntoView(ListFrames.SelectedItem);
@@ -1002,144 +1045,6 @@ public partial class CharacterEditorView : UserControl
         return $"{string.Join(", ", list.Take(4).Select(id => $"f{id}"))} … 共 {list.Count} 格";
     }
 
-    // === 批次套用 ===
-
-    private void BtnBatchApply_Click(object sender, RoutedEventArgs e)
-    {
-        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
-        CloseAllPopups();
-        StopPlayback();
-
-        Lf2Frame cur = _session.Document.Frames[ListFrames.SelectedIndex];
-        TxtBatchSourceInfo.Text = $"以 f{cur.Id} [{cur.DisplayName}] (圖:{cur.Pic}) 為範本";
-        RefreshBatchTargetList();
-        PopupBatchApply.IsOpen = true;
-    }
-
-    private void BatchScope_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_isInitialized || !PopupBatchApply.IsOpen) return;
-        RefreshBatchTargetList();
-    }
-
-    private void RefreshBatchTargetList()
-    {
-        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
-
-        int curIdx = ListFrames.SelectedIndex;
-        BatchApplyScope scope = RbBatchSamePic.IsChecked == true
-            ? BatchApplyScope.SamePic
-            : (RbBatchContiguous.IsChecked == true ? BatchApplyScope.ContiguousAction : BatchApplyScope.AllFrames);
-
-        IReadOnlyList<int> indices = _session.GetBatchCandidateIndices(curIdx, scope);
-        var items = new List<BatchTargetCheckEntry>(indices.Count);
-
-        foreach (int idx in indices)
-        {
-            Lf2Frame f = _session.Document.Frames[idx];
-            string holdGroup = FrameEditSession.ClassifyFrameWeaponHoldGroup(f);
-            string tag = holdGroup switch
-            {
-                "Heavy" => " [重]",
-                "Drink" => " [飲]",
-                _ => string.Empty
-            };
-
-            items.Add(new BatchTargetCheckEntry
-            {
-                FrameIndex = idx,
-                Label = $"{f.Id,3} {f.DisplayName} (p:{f.Pic}){tag}",
-                IsSelected = true
-            });
-        }
-
-        ListBatchTargets.ItemsSource = items;
-        UpdateBatchCountHint();
-    }
-
-    private void BatchTargetCheck_Click(object sender, RoutedEventArgs e) => UpdateBatchCountHint();
-
-    private void BtnBatchSelectAll_Click(object sender, RoutedEventArgs e) => SetAllBatchTargets(true);
-    private void BtnBatchUnselectAll_Click(object sender, RoutedEventArgs e) => SetAllBatchTargets(false);
-
-    private void SetAllBatchTargets(bool selected)
-    {
-        if (ListBatchTargets.ItemsSource is not List<BatchTargetCheckEntry> items) return;
-        foreach (BatchTargetCheckEntry item in items)
-        {
-            item.IsSelected = selected;
-        }
-        ListBatchTargets.Items.Refresh();
-        UpdateBatchCountHint();
-    }
-
-    private void UpdateBatchCountHint()
-    {
-        if (ListBatchTargets.ItemsSource is not List<BatchTargetCheckEntry> items)
-        {
-            TxtBatchCountHint.Text = "目標影格：0 格";
-            return;
-        }
-        int checkedCount = items.Count(x => x.IsSelected);
-        TxtBatchCountHint.Text = $"已勾選 {checkedCount} / {items.Count} 格";
-    }
-
-    private void BtnCancelBatchApply_Click(object sender, RoutedEventArgs e)
-    {
-        PopupBatchApply.IsOpen = false;
-    }
-
-    private void BtnConfirmBatchApply_Click(object sender, RoutedEventArgs e)
-    {
-        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
-
-        var options = new BatchApplyOptions(
-            ApplyCenter: ChkBatchCenter.IsChecked == true,
-            ApplyBodies: ChkBatchBodies.IsChecked == true,
-            ApplyBloodPoints: ChkBatchBloodPoints.IsChecked == true,
-            ApplyWeaponPoints: ChkBatchWeaponPoints.IsChecked == true,
-            FilterWeaponPointsByCategory: ChkBatchFilterWpoint.IsChecked == true,
-            ApplyWait: ChkBatchWait.IsChecked == true);
-
-        if (!options.ApplyCenter && !options.ApplyBodies && !options.ApplyBloodPoints &&
-            !options.ApplyWeaponPoints && !options.ApplyWait)
-        {
-            SetStatusWarning("請至少勾選一項要套用的屬性。");
-            return;
-        }
-
-        var selectedIndices = (ListBatchTargets.ItemsSource as List<BatchTargetCheckEntry>)?
-            .Where(x => x.IsSelected)
-            .Select(x => x.FrameIndex)
-            .ToList() ?? [];
-
-        if (selectedIndices.Count == 0)
-        {
-            SetStatusWarning("請至少勾選一個目標影格。");
-            return;
-        }
-
-        int curIdx = ListFrames.SelectedIndex;
-        EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-
-        if (!_session.ApplyBatchFromFrame(curIdx, selectedIndices, options, out int updatedCount, out int skippedWpointCount, out string? error))
-        {
-            SetStatusWarning(error ?? "沒有可套用的變更。");
-            return;
-        }
-
-        PopupBatchApply.IsOpen = false;
-        PopulateFrameList(curIdx);
-        UpdateSessionUiState();
-        RefreshEditTargetList(curSel);
-        RenderCurrentFrame();
-
-        string skipNote = skippedWpointCount > 0
-            ? $"（另有 {skippedWpointCount} 格因持武類型不同已保留原持武點）"
-            : string.Empty;
-        SetStatusSuccess($"已批次套用至 {updatedCount} 個影格{skipNote}。");
-    }
-
     // === 影格導覽、手動 Next 追蹤與多來源退回 ===
 
     private void ListFrames_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1169,7 +1074,7 @@ public partial class CharacterEditorView : UserControl
 
         if (pushHistory)
         {
-            Lf2Frame? cur = _session.GetFrame(ListFrames.SelectedIndex);
+            Lf2Frame? cur = _session.GetFrame(GetPrimarySelectedFrameIndex());
             Lf2Frame target = _session.Document.Frames[targetIndex];
             if (cur != null && cur.Id != target.Id)
             {
@@ -1193,14 +1098,15 @@ public partial class CharacterEditorView : UserControl
     {
         if (_session.Document == null || ListFrames.Items.Count == 0) return;
         int count = ListFrames.Items.Count;
-        int cur = ListFrames.SelectedIndex;
+        int cur = Math.Max(0, GetPrimarySelectedFrameIndex());
         int next = (cur + delta + count) % count;
         NavigateToFrameIndex(next, pushHistory: false);
     }
 
     private void BtnNavBack_Click(object sender, RoutedEventArgs e)
     {
-        if (_session.Document == null || ListFrames.SelectedIndex < 0) return;
+        int curIdx = GetPrimarySelectedFrameIndex();
+        if (_session.Document == null || curIdx < 0) return;
         StopPlayback();
 
         while (_navHistory.Count > 0)
@@ -1215,7 +1121,6 @@ public partial class CharacterEditorView : UserControl
             }
         }
 
-        int curIdx = ListFrames.SelectedIndex;
         Lf2Frame cur = _session.Document.Frames[curIdx];
         IReadOnlyList<IncomingFrameSource> sources = _session.FindIncomingSourcesInDocument(curIdx);
 
@@ -1274,7 +1179,8 @@ public partial class CharacterEditorView : UserControl
 
     private void BtnFollowNext_Click(object sender, RoutedEventArgs e)
     {
-        Lf2Frame? cur = _session.GetFrame(ListFrames.SelectedIndex);
+        int curIdx = GetPrimarySelectedFrameIndex();
+        Lf2Frame? cur = _session.GetFrame(curIdx);
         if (cur == null || _session.Document == null) return;
 
         StopPlayback();
@@ -1308,7 +1214,7 @@ public partial class CharacterEditorView : UserControl
 
         if (allowSequentialFallback)
         {
-            int curIdx = ListFrames.SelectedIndex;
+            int curIdx = GetPrimarySelectedFrameIndex();
             if (curIdx + 1 < _session.Document.Frames.Count &&
                 string.Equals(_session.Document.Frames[curIdx + 1].DisplayName, cur.DisplayName, StringComparison.Ordinal))
             {
@@ -1366,7 +1272,7 @@ public partial class CharacterEditorView : UserControl
         }
 
         CloseAllPopups();
-        int curIdx = Math.Max(0, ListFrames.SelectedIndex);
+        int curIdx = Math.Max(0, GetPrimarySelectedFrameIndex());
         Lf2Frame? cur = _session.GetFrame(curIdx);
         if (cur == null) return;
 
@@ -1385,7 +1291,7 @@ public partial class CharacterEditorView : UserControl
             }
 
             startIdx = ResolveActionStartIndex(curIdx);
-            if (startIdx != curIdx)
+            if (startIdx != curIdx || ListFrames.SelectedItems.Count > 1)
             {
                 _isProgrammaticNav = true;
                 try
@@ -1397,6 +1303,19 @@ public partial class CharacterEditorView : UserControl
                 {
                     _isProgrammaticNav = false;
                 }
+            }
+        }
+        else if (ListFrames.SelectedItems.Count > 1)
+        {
+            _isProgrammaticNav = true;
+            try
+            {
+                ListFrames.SelectedIndex = curIdx;
+                ListFrames.ScrollIntoView(ListFrames.SelectedItem);
+            }
+            finally
+            {
+                _isProgrammaticNav = false;
             }
         }
 
@@ -1485,13 +1404,14 @@ public partial class CharacterEditorView : UserControl
 
     private int GetCurrentWaitTicks()
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        Lf2Frame? f = _session.GetFrame(GetPrimarySelectedFrameIndex());
         return f == null ? 1 : Math.Max(1, f.Wait + 1);
     }
 
     private void OnPlayTick()
     {
-        if (_session.Document == null || ListFrames.SelectedIndex < 0)
+        int curIdx = GetPrimarySelectedFrameIndex();
+        if (_session.Document == null || curIdx < 0)
         {
             StopPlayback();
             return;
@@ -1500,7 +1420,6 @@ public partial class CharacterEditorView : UserControl
         _playTickCountdown--;
         if (_playTickCountdown > 0) return;
 
-        int curIdx = ListFrames.SelectedIndex;
         int total = _session.Document.Frames.Count;
         int nextIdx;
 
@@ -1558,7 +1477,7 @@ public partial class CharacterEditorView : UserControl
         _playTickCountdown = GetCurrentWaitTicks();
     }
 
-    // === 畫布事件轉接 ===
+    // === 畫布事件轉接（支援多選同步覆寫與差異確認） ===
 
     private void OnStageTargetSelected(EditTargetRef target)
     {
@@ -1577,10 +1496,10 @@ public partial class CharacterEditorView : UserControl
 
     private void OnStageDragPreviewChanged(Lf2Frame updatedFrame, EditTargetRef target, bool isWpoint)
     {
-        int curIdx = ListFrames.SelectedIndex;
-        _session.SetPreviewFrame(curIdx, updatedFrame);
+        int primaryIdx = GetPrimarySelectedFrameIndex();
+        _session.SetPreviewFrame(primaryIdx, updatedFrame);
 
-        LoadSelectedTargetIntoInspector();
+        LoadSelectedTargetIntoInspector(overridePrimaryFrame: updatedFrame);
         UpdateTargetItemText(target, updatedFrame);
         if (isWpoint)
         {
@@ -1590,7 +1509,54 @@ public partial class CharacterEditorView : UserControl
 
     private void OnStageDragCommitted(Lf2Frame finalFrame, EditTargetRef target)
     {
-        CommitFrameMutation(finalFrame, target, pushUndo: false, keepInspectorFocus: false);
+        var selectedFrames = GetSelectedFrames(out var indices, out int primaryIdx);
+        bool isWpoint = target.Kind == EditTargetKind.Point &&
+            target.Index < finalFrame.Points.Count &&
+            string.Equals(finalFrame.Points[target.Index].Tag, "w", StringComparison.OrdinalIgnoreCase);
+
+        if (indices.Count <= 1)
+        {
+            CommitSingleFrameMutation(finalFrame, target, pushUndo: false, keepInspectorFocus: false);
+            return;
+        }
+
+        string? preDragRaw = _session.PeekUndoSnapshot();
+        if (preDragRaw != null)
+        {
+            Lf2ParsedDocument preDoc = Lf2DataParser.Parse(preDragRaw);
+            var origFrames = indices
+                .Where(i => i >= 0 && i < preDoc.Frames.Count)
+                .Select(i => preDoc.Frames[i])
+                .ToList();
+            Lf2Frame? origPrimary = (primaryIdx >= 0 && primaryIdx < preDoc.Frames.Count)
+                ? preDoc.Frames[primaryIdx]
+                : null;
+
+            if (origPrimary != null && HasTargetDifferences(origFrames, origPrimary, target, out string diffTitle))
+            {
+                if (!ConfirmMultiOverwrite($"選取的 {indices.Count} 格中，部分影格原本的「{diffTitle}」位置、大小或數量不同，確定要同步覆寫為目前調整後的設定嗎？"))
+                {
+                    _session.RollbackLastUndoSnapshot();
+                    UpdateSessionUiState();
+                    RefreshEditTargetList(target);
+                    RenderCurrentFrame();
+                    return;
+                }
+            }
+
+            var updatedFrames = origFrames.Select(f => ApplyTargetClone(f, finalFrame, target)).ToList();
+            CommitMultiFrameChanges(
+                updatedFrames,
+                indices,
+                primaryIdx,
+                target,
+                pushUndo: false,
+                refreshCanvas: target.Kind == EditTargetKind.Center,
+                refreshWeapons: isWpoint);
+            return;
+        }
+
+        CommitSingleFrameMutation(finalFrame, target, pushUndo: false, keepInspectorFocus: false);
     }
 
     private void OnStageNewBoxDrawn(int x, int y, int w, int h, CanvasToolMode usedMode)
@@ -1599,24 +1565,53 @@ public partial class CharacterEditorView : UserControl
         UpdateToolModeVisuals();
         Viewport.SetViewportCursor(null);
 
-        Lf2Frame? cur = _session.GetFrame(ListFrames.SelectedIndex);
-        if (cur == null) return;
+        var frames = GetSelectedFrames(out var indices, out int primaryIdx);
+        if (frames.Count == 0) return;
 
-        if (usedMode == CanvasToolMode.DrawNewBdy)
+        bool isBdy = usedMode == CanvasToolMode.DrawNewBdy;
+        if (frames.Count > 1)
         {
-            var bdys = cur.Bodies.ToList();
-            bdys.Add(new Lf2Box(Kind: 0, X: x, Y: y, W: w, H: h));
-            CommitFrameMutation(cur with { Bodies = bdys }, new EditTargetRef(EditTargetKind.Body, bdys.Count - 1), pushUndo: true);
+            bool diffCount = frames.Select(f => isBdy ? f.Bodies.Count : f.Itrs.Count).Distinct().Count() > 1;
+            if (diffCount && !ConfirmMultiOverwrite($"選取的 {frames.Count} 格原本{(isBdy ? "受擊框" : "攻擊框")}數量不一致，確定要在全部 {frames.Count} 格都新增這個框嗎？"))
+            {
+                _stage.RedrawVectorOverlay();
+                return;
+            }
         }
-        else
+
+        EditTargetRef? newTarget = null;
+        var updated = new List<Lf2Frame>(frames.Count);
+        for (int i = 0; i < frames.Count; i++)
         {
-            var itrs = cur.Itrs.ToList();
-            itrs.Add(new Lf2Box(Kind: 0, X: x, Y: y, W: w, H: h, Dvx: 5, Fall: 20, Bdefend: 16, Injury: 20));
-            CommitFrameMutation(cur with { Itrs = itrs }, new EditTargetRef(EditTargetKind.Itr, itrs.Count - 1), pushUndo: true);
+            Lf2Frame f = frames[i];
+            if (isBdy)
+            {
+                var bdys = f.Bodies.ToList();
+                bdys.Add(new Lf2Box(Kind: 0, X: x, Y: y, W: w, H: h));
+                updated.Add(f with { Bodies = bdys });
+                if (indices[i] == primaryIdx)
+                    newTarget = new EditTargetRef(EditTargetKind.Body, bdys.Count - 1);
+            }
+            else
+            {
+                var itrs = f.Itrs.ToList();
+                itrs.Add(new Lf2Box(Kind: 0, X: x, Y: y, W: w, H: h, Dvx: 5, Fall: 20, Bdefend: 16, Injury: 20));
+                updated.Add(f with { Itrs = itrs });
+                if (indices[i] == primaryIdx)
+                    newTarget = new EditTargetRef(EditTargetKind.Itr, itrs.Count - 1);
+            }
         }
+
+        CommitMultiFrameChanges(
+            updated,
+            indices,
+            primaryIdx,
+            newTarget ?? new EditTargetRef(EditTargetKind.Frame, 0),
+            pushUndo: true,
+            refreshCanvas: false);
     }
 
-    // === 目標清單與純輸入 Context Inspector ===
+    // === 目標清單與多選混合值 Context Inspector ===
 
     private void RefreshEditTargetList(EditTargetRef? preserveTarget = null)
     {
@@ -1624,7 +1619,7 @@ public partial class CharacterEditorView : UserControl
 
         _suppressEditorList = true;
         var items = new List<EditTargetItem>();
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        Lf2Frame? f = _session.GetFrame(GetPrimarySelectedFrameIndex());
 
         if (f != null)
         {
@@ -1728,7 +1723,7 @@ public partial class CharacterEditorView : UserControl
         if (!_isInitialized || _suppressEditorList) return;
         LoadSelectedTargetIntoInspector();
 
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        Lf2Frame? f = _session.GetFrame(GetPrimarySelectedFrameIndex());
         if (f != null)
         {
             EditTargetRef? sel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
@@ -1736,9 +1731,44 @@ public partial class CharacterEditorView : UserControl
         }
     }
 
-    private void LoadSelectedTargetIntoInspector()
+    private void SetFieldText(TextBox tb, string text)
+    {
+        tb.Text = text;
+        _loadedFieldSnapshots[tb] = text;
+    }
+
+    private bool IsFieldEdited(TextBox tb) =>
+        _loadedFieldSnapshots.TryGetValue(tb, out string? orig) &&
+        !string.Equals(tb.Text, orig, StringComparison.Ordinal);
+
+    private void RestoreEditedFields(IEnumerable<TextBox> boxes)
     {
         _suppressEditorFields = true;
+        foreach (TextBox tb in boxes)
+        {
+            if (_loadedFieldSnapshots.TryGetValue(tb, out string? orig))
+                tb.Text = orig;
+        }
+        _suppressEditorFields = false;
+    }
+
+    private static string CommonOrMulti<T>(IReadOnlyList<T> items, Func<T, string> selector)
+    {
+        if (items.Count == 0) return string.Empty;
+        string first = selector(items[0]);
+        for (int i = 1; i < items.Count; i++)
+        {
+            if (!string.Equals(first, selector(items[i]), StringComparison.Ordinal))
+                return MultiValueMarker;
+        }
+        return first;
+    }
+
+    private void LoadSelectedTargetIntoInspector(Lf2Frame? overridePrimaryFrame = null)
+    {
+        _suppressEditorFields = true;
+        _loadedFieldSnapshots.Clear();
+        _loadedWpointCoverSnapshot = -2;
 
         PanelFrameProps.Visibility = Visibility.Collapsed;
         PanelCenterProps.Visibility = Visibility.Collapsed;
@@ -1747,7 +1777,13 @@ public partial class CharacterEditorView : UserControl
         PanelPointProps.Visibility = Visibility.Collapsed;
         PanelWpointExtra.Visibility = Visibility.Collapsed;
 
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        var selectedFrames = GetSelectedFrames(out _, out int primaryIdx);
+        Lf2Frame? f = overridePrimaryFrame ?? _session.GetFrame(primaryIdx);
+        if (overridePrimaryFrame != null && selectedFrames.Count > 0)
+        {
+            selectedFrames = [overridePrimaryFrame];
+        }
+
         EditTargetRef? target = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
 
         bool canDupOrMirror = false;
@@ -1759,64 +1795,80 @@ public partial class CharacterEditorView : UserControl
             {
                 case EditTargetKind.Frame:
                     PanelFrameProps.Visibility = Visibility.Visible;
-                    TxtFrameName.Text = f.RawName;
-                    TxtFramePic.Text = f.Pic.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameState.Text = f.State.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameWait.Text = f.Wait.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameNext.Text = f.Next.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameDvx.Text = f.Dvx.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameDvy.Text = f.Dvy.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameDvz.Text = f.Dvz.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameMp.Text = f.Mp.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameCx.Text = f.CenterX.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameCy.Text = f.CenterY.ToString(CultureInfo.InvariantCulture);
-                    TxtFrameSound.Text = f.Sound ?? string.Empty;
+                    SetFieldText(TxtFrameName, CommonOrMulti(selectedFrames, x => x.RawName));
+                    SetFieldText(TxtFramePic, CommonOrMulti(selectedFrames, x => x.Pic.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameState, CommonOrMulti(selectedFrames, x => x.State.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameWait, CommonOrMulti(selectedFrames, x => x.Wait.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameNext, CommonOrMulti(selectedFrames, x => x.Next.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameDvx, CommonOrMulti(selectedFrames, x => x.Dvx.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameDvy, CommonOrMulti(selectedFrames, x => x.Dvy.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameDvz, CommonOrMulti(selectedFrames, x => x.Dvz.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameMp, CommonOrMulti(selectedFrames, x => x.Mp.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameCx, CommonOrMulti(selectedFrames, x => x.CenterX.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameCy, CommonOrMulti(selectedFrames, x => x.CenterY.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtFrameSound, CommonOrMulti(selectedFrames, x => x.Sound ?? string.Empty));
                     break;
 
                 case EditTargetKind.Center:
                     PanelCenterProps.Visibility = Visibility.Visible;
-                    TxtCenterX.Text = f.CenterX.ToString(CultureInfo.InvariantCulture);
-                    TxtCenterY.Text = f.CenterY.ToString(CultureInfo.InvariantCulture);
+                    SetFieldText(TxtCenterX, CommonOrMulti(selectedFrames, x => x.CenterX.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtCenterY, CommonOrMulti(selectedFrames, x => x.CenterY.ToString(CultureInfo.InvariantCulture)));
                     break;
 
                 case EditTargetKind.Body when target.Index < f.Bodies.Count:
-                    Lf2Box b = f.Bodies[target.Index];
+                {
+                    var boxes = selectedFrames
+                        .Where(x => target.Index < x.Bodies.Count)
+                        .Select(x => x.Bodies[target.Index])
+                        .ToList();
                     canDupOrMirror = canDelete = true;
                     PanelBoxProps.Visibility = Visibility.Visible;
                     TxtBoxPanelTitle.Text = $"受擊框 #{target.Index + 1} (bdy)";
                     TxtBoxPanelTitle.Foreground = BodyTitleBrush;
-                    TxtBoxX.Text = FormatNum(b.ExactX ?? b.X);
-                    TxtBoxY.Text = FormatNum(b.ExactY ?? b.Y);
-                    TxtBoxW.Text = FormatNum(b.ExactW ?? b.W);
-                    TxtBoxH.Text = FormatNum(b.ExactH ?? b.H);
-                    TxtBoxKind.Text = b.Kind.ToString(CultureInfo.InvariantCulture);
+                    SetFieldText(TxtBoxX, CommonOrMulti(boxes, b => FormatNum(b.ExactX ?? b.X)));
+                    SetFieldText(TxtBoxY, CommonOrMulti(boxes, b => FormatNum(b.ExactY ?? b.Y)));
+                    SetFieldText(TxtBoxW, CommonOrMulti(boxes, b => FormatNum(b.ExactW ?? b.W)));
+                    SetFieldText(TxtBoxH, CommonOrMulti(boxes, b => FormatNum(b.ExactH ?? b.H)));
+                    SetFieldText(TxtBoxKind, CommonOrMulti(boxes, b => b.Kind.ToString(CultureInfo.InvariantCulture)));
                     break;
+                }
 
                 case EditTargetKind.Itr when target.Index < f.Itrs.Count:
-                    Lf2Box itr = f.Itrs[target.Index];
+                {
+                    var boxes = selectedFrames
+                        .Where(x => target.Index < x.Itrs.Count)
+                        .Select(x => x.Itrs[target.Index])
+                        .ToList();
                     canDupOrMirror = canDelete = true;
                     PanelBoxProps.Visibility = Visibility.Visible;
                     PanelItrExtraProps.Visibility = Visibility.Visible;
                     TxtBoxPanelTitle.Text = $"攻擊框 #{target.Index + 1} (itr)";
                     TxtBoxPanelTitle.Foreground = ItrTitleBrush;
-                    TxtBoxX.Text = FormatNum(itr.ExactX ?? itr.X);
-                    TxtBoxY.Text = FormatNum(itr.ExactY ?? itr.Y);
-                    TxtBoxW.Text = FormatNum(itr.ExactW ?? itr.W);
-                    TxtBoxH.Text = FormatNum(itr.ExactH ?? itr.H);
-                    TxtBoxKind.Text = itr.Kind.ToString(CultureInfo.InvariantCulture);
-                    TxtItrInjury.Text = (itr.Injury ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrFall.Text = (itr.Fall ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrBdefend.Text = (itr.Bdefend ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrEffect.Text = (itr.Effect ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrDvx.Text = (itr.Dvx ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrDvy.Text = (itr.Dvy ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrVrest.Text = (itr.Vrest ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrArest.Text = (itr.Arest ?? 0).ToString(CultureInfo.InvariantCulture);
-                    TxtItrZwidth.Text = (itr.Zwidth ?? 0).ToString(CultureInfo.InvariantCulture);
+                    SetFieldText(TxtBoxX, CommonOrMulti(boxes, it => FormatNum(it.ExactX ?? it.X)));
+                    SetFieldText(TxtBoxY, CommonOrMulti(boxes, it => FormatNum(it.ExactY ?? it.Y)));
+                    SetFieldText(TxtBoxW, CommonOrMulti(boxes, it => FormatNum(it.ExactW ?? it.W)));
+                    SetFieldText(TxtBoxH, CommonOrMulti(boxes, it => FormatNum(it.ExactH ?? it.H)));
+                    SetFieldText(TxtBoxKind, CommonOrMulti(boxes, it => it.Kind.ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrInjury, CommonOrMulti(boxes, it => (it.Injury ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrFall, CommonOrMulti(boxes, it => (it.Fall ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrBdefend, CommonOrMulti(boxes, it => (it.Bdefend ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrEffect, CommonOrMulti(boxes, it => (it.Effect ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrDvx, CommonOrMulti(boxes, it => (it.Dvx ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrDvy, CommonOrMulti(boxes, it => (it.Dvy ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrVrest, CommonOrMulti(boxes, it => (it.Vrest ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrArest, CommonOrMulti(boxes, it => (it.Arest ?? 0).ToString(CultureInfo.InvariantCulture)));
+                    SetFieldText(TxtItrZwidth, CommonOrMulti(boxes, it => (it.Zwidth ?? 0).ToString(CultureInfo.InvariantCulture)));
                     break;
+                }
 
                 case EditTargetKind.Point when target.Index < f.Points.Count:
+                {
                     Lf2Point p = f.Points[target.Index];
+                    var pts = selectedFrames
+                        .Where(x => target.Index < x.Points.Count &&
+                                    string.Equals(x.Points[target.Index].Tag, p.Tag, StringComparison.OrdinalIgnoreCase))
+                        .Select(x => x.Points[target.Index])
+                        .ToList();
                     canDelete = true;
                     PanelPointProps.Visibility = Visibility.Visible;
                     TxtPointPanelTitle.Text = p.Tag switch
@@ -1828,19 +1880,38 @@ public partial class CharacterEditorView : UserControl
                         _ => $"{p.Tag} 點位參數"
                     };
 
-                    TxtPointX.Text = FormatNum(p.X);
-                    TxtPointY.Text = FormatNum(p.Y);
+                    SetFieldText(TxtPointX, CommonOrMulti(pts, pt => FormatNum(pt.X)));
+                    SetFieldText(TxtPointY, CommonOrMulti(pts, pt => FormatNum(pt.Y)));
 
                     PanelPointKindRow.Visibility = p.Kind.HasValue ? Visibility.Visible : Visibility.Collapsed;
-                    if (p.Kind.HasValue) TxtPointKind.Text = p.Kind.Value.ToString(CultureInfo.InvariantCulture);
+                    if (p.Kind.HasValue)
+                    {
+                        SetFieldText(TxtPointKind, CommonOrMulti(pts, pt => (pt.Kind ?? 1).ToString(CultureInfo.InvariantCulture)));
+                    }
 
                     if (string.Equals(p.Tag, "w", StringComparison.OrdinalIgnoreCase))
                     {
                         PanelWpointExtra.Visibility = Visibility.Visible;
-                        TxtWpointAct.Text = (p.Weaponact ?? p.SubValue ?? 0).ToString(CultureInfo.InvariantCulture);
-                        CmbWpointCover.SelectedIndex = (p.Cover ?? 0) != 0 ? 1 : 0;
+                        SetFieldText(TxtWpointAct, CommonOrMulti(pts, pt => (pt.Weaponact ?? pt.SubValue ?? 0).ToString(CultureInfo.InvariantCulture)));
+
+                        var distinctCovers = pts
+                            .Select(pt => (pt.Cover ?? 0) != 0 ? 1 : 0)
+                            .Distinct()
+                            .ToList();
+
+                        if (distinctCovers.Count == 1)
+                        {
+                            _loadedWpointCoverSnapshot = distinctCovers[0];
+                            CmbWpointCover.SelectedIndex = distinctCovers[0];
+                        }
+                        else
+                        {
+                            _loadedWpointCoverSnapshot = -1;
+                            CmbWpointCover.SelectedIndex = -1;
+                        }
                     }
                     break;
+                }
             }
         }
 
@@ -1867,7 +1938,9 @@ public partial class CharacterEditorView : UserControl
             return;
         }
 
-        int curPic = TryParseInt(TxtFramePic.Text, out int parsed) ? parsed : (_session.GetFrame(ListFrames.SelectedIndex)?.Pic ?? 0);
+        int curPic = TryParseInt(TxtFramePic.Text, out int parsed)
+            ? parsed
+            : (_session.GetFrame(GetPrimarySelectedFrameIndex())?.Pic ?? 0);
 
         var picker = new SpritePickerWindow(
             _session.Document.Header,
@@ -1914,7 +1987,7 @@ public partial class CharacterEditorView : UserControl
         string? appRoot = GetGameRootDirectory(txtDir);
 
         string curSound = TxtFrameSound.Text.Trim();
-        if (!string.IsNullOrEmpty(curSound) && appRoot != null)
+        if (!string.IsNullOrEmpty(curSound) && curSound != MultiValueMarker && appRoot != null)
         {
             string rel = curSound.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
             string tryDir = Path.GetDirectoryName(Path.Combine(appRoot, rel)) ?? appRoot;
@@ -1990,7 +2063,7 @@ public partial class CharacterEditorView : UserControl
         return Path.GetFileName(selectedFile);
     }
 
-    // === Inspector 欄位回寫（純輸入，支援小數與影格命名） ===
+    // === Inspector 欄位增量回寫（只改有動到的欄位＋多選差異確認） ===
 
     private void FrameField_KeyDown(object sender, KeyEventArgs e)
     {
@@ -2009,76 +2082,81 @@ public partial class CharacterEditorView : UserControl
 
     private void CommitFrameFields()
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        if (f == null) return;
+        TextBox[] allBoxes =
+        [
+            TxtFrameName, TxtFramePic, TxtFrameState, TxtFrameMp,
+            TxtFrameWait, TxtFrameNext, TxtFrameDvx, TxtFrameDvy,
+            TxtFrameCx, TxtFrameCy, TxtFrameDvz, TxtFrameSound
+        ];
+        var editedBoxes = allBoxes.Where(IsFieldEdited).ToList();
+        if (editedBoxes.Count == 0) return;
 
-        if (!TryParseInt(TxtFramePic.Text, out int pic) ||
-            !TryParseInt(TxtFrameState.Text, out int state) ||
-            !TryParseInt(TxtFrameWait.Text, out int wait) ||
-            !TryParseInt(TxtFrameNext.Text, out int next) ||
-            !TryParseInt(TxtFrameDvx.Text, out int dvx) ||
-            !TryParseInt(TxtFrameDvy.Text, out int dvy) ||
-            !TryParseInt(TxtFrameDvz.Text, out int dvz) ||
-            !TryParseInt(TxtFrameMp.Text, out int mp) ||
-            !TryParseInt(TxtFrameCx.Text, out int cx) ||
-            !TryParseInt(TxtFrameCy.Text, out int cy))
+        var selectedFrames = GetSelectedFrames(out var indices, out int primaryIdx);
+        if (selectedFrames.Count == 0) return;
+
+        int pic = 0, state = 0, wait = 0, next = 0, dvx = 0, dvy = 0, dvz = 0, mp = 0, cx = 0, cy = 0;
+        if ((IsFieldEdited(TxtFramePic) && !TryParseInt(TxtFramePic.Text, out pic)) ||
+            (IsFieldEdited(TxtFrameState) && !TryParseInt(TxtFrameState.Text, out state)) ||
+            (IsFieldEdited(TxtFrameWait) && !TryParseInt(TxtFrameWait.Text, out wait)) ||
+            (IsFieldEdited(TxtFrameNext) && !TryParseInt(TxtFrameNext.Text, out next)) ||
+            (IsFieldEdited(TxtFrameDvx) && !TryParseInt(TxtFrameDvx.Text, out dvx)) ||
+            (IsFieldEdited(TxtFrameDvy) && !TryParseInt(TxtFrameDvy.Text, out dvy)) ||
+            (IsFieldEdited(TxtFrameDvz) && !TryParseInt(TxtFrameDvz.Text, out dvz)) ||
+            (IsFieldEdited(TxtFrameMp) && !TryParseInt(TxtFrameMp.Text, out mp)) ||
+            (IsFieldEdited(TxtFrameCx) && !TryParseInt(TxtFrameCx.Text, out cx)) ||
+            (IsFieldEdited(TxtFrameCy) && !TryParseInt(TxtFrameCy.Text, out cy)))
         {
-            LoadSelectedTargetIntoInspector();
+            RestoreEditedFields(allBoxes);
             return;
         }
 
-        pic = Math.Max(0, pic);
-        wait = Math.Max(0, wait);
-        string? newSound = string.IsNullOrWhiteSpace(TxtFrameSound.Text) ? null : TxtFrameSound.Text.Trim();
-        string newRawName = string.IsNullOrWhiteSpace(TxtFrameName.Text)
-            ? "-"
-            : string.Join('_', TxtFrameName.Text.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-        bool nameChanged = !string.Equals(f.RawName, newRawName, StringComparison.Ordinal);
-        bool picChanged = f.Pic != pic;
-        bool centerChanged = f.CenterX != cx || f.CenterY != cy;
-
-        if (!nameChanged && !picChanged && !centerChanged &&
-            f.State == state && f.Wait == wait && f.Next == next &&
-            f.Dvx == dvx && f.Dvy == dvy && f.Dvz == dvz &&
-            f.Mp == mp && string.Equals(f.Sound, newSound, StringComparison.Ordinal))
+        if (selectedFrames.Count > 1 &&
+            editedBoxes.Any(b => _loadedFieldSnapshots[b] == MultiValueMarker) &&
+            !ConfirmMultiOverwrite($"選取的 {selectedFrames.Count} 格中，有欄位的原本數值不一致，確定要將輸入值同步覆寫至全部 {selectedFrames.Count} 格嗎？"))
         {
+            RestoreEditedFields(allBoxes);
             return;
         }
 
         StopPlayback();
-        Lf2Frame updated = f with
-        {
-            RawName = newRawName,
-            Pic = pic,
-            State = state,
-            Wait = wait,
-            Next = next,
-            Dvx = dvx,
-            Dvy = dvy,
-            Dvz = dvz,
-            Mp = mp,
-            CenterX = cx,
-            CenterY = cy,
-            Sound = newSound
-        };
+        bool nameEdited = IsFieldEdited(TxtFrameName);
+        bool picEdited = IsFieldEdited(TxtFramePic);
+        bool centerEdited = IsFieldEdited(TxtFrameCx) || IsFieldEdited(TxtFrameCy);
 
-        CommitFrameMutation(
-            updated,
+        string newRawName = string.IsNullOrWhiteSpace(TxtFrameName.Text)
+            ? "-"
+            : string.Join('_', TxtFrameName.Text.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        string? newSound = string.IsNullOrWhiteSpace(TxtFrameSound.Text) ? null : TxtFrameSound.Text.Trim();
+
+        var updatedFrames = new List<Lf2Frame>(selectedFrames.Count);
+        foreach (Lf2Frame f in selectedFrames)
+        {
+            updatedFrames.Add(f with
+            {
+                RawName = nameEdited ? newRawName : f.RawName,
+                Pic = picEdited ? Math.Max(0, pic) : f.Pic,
+                State = IsFieldEdited(TxtFrameState) ? state : f.State,
+                Wait = IsFieldEdited(TxtFrameWait) ? Math.Max(0, wait) : f.Wait,
+                Next = IsFieldEdited(TxtFrameNext) ? next : f.Next,
+                Dvx = IsFieldEdited(TxtFrameDvx) ? dvx : f.Dvx,
+                Dvy = IsFieldEdited(TxtFrameDvy) ? dvy : f.Dvy,
+                Dvz = IsFieldEdited(TxtFrameDvz) ? dvz : f.Dvz,
+                Mp = IsFieldEdited(TxtFrameMp) ? mp : f.Mp,
+                CenterX = IsFieldEdited(TxtFrameCx) ? cx : f.CenterX,
+                CenterY = IsFieldEdited(TxtFrameCy) ? cy : f.CenterY,
+                Sound = IsFieldEdited(TxtFrameSound) ? newSound : f.Sound
+            });
+        }
+
+        CommitMultiFrameChanges(
+            updatedFrames,
+            indices,
+            primaryIdx,
             new EditTargetRef(EditTargetKind.Frame, 0),
             pushUndo: true,
-            keepInspectorFocus: true,
-            reloadMainSprite: picChanged,
-            refreshOnion: centerChanged);
-
-        if (nameChanged)
-        {
-            PopulateFrameList(ListFrames.SelectedIndex);
-        }
-        else if (picChanged)
-        {
-            RefreshCurrentFrameListEntry();
-        }
+            refreshCanvas: picEdited || centerEdited,
+            keepFocus: true,
+            refreshAllListEntries: nameEdited);
     }
 
     private void CenterField_KeyDown(object sender, KeyEventArgs e)
@@ -2098,24 +2176,44 @@ public partial class CharacterEditorView : UserControl
 
     private void CommitCenterFields()
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        if (f == null) return;
+        TextBox[] allBoxes = [TxtCenterX, TxtCenterY];
+        var edited = allBoxes.Where(IsFieldEdited).ToList();
+        if (edited.Count == 0) return;
 
-        if (!TryParseInt(TxtCenterX.Text, out int cx) || !TryParseInt(TxtCenterY.Text, out int cy))
+        var selectedFrames = GetSelectedFrames(out var indices, out int primaryIdx);
+        if (selectedFrames.Count == 0) return;
+
+        int cx = 0, cy = 0;
+        if ((IsFieldEdited(TxtCenterX) && !TryParseInt(TxtCenterX.Text, out cx)) ||
+            (IsFieldEdited(TxtCenterY) && !TryParseInt(TxtCenterY.Text, out cy)))
         {
-            LoadSelectedTargetIntoInspector();
+            RestoreEditedFields(allBoxes);
             return;
         }
 
-        if (f.CenterX == cx && f.CenterY == cy) return;
+        if (selectedFrames.Count > 1 &&
+            edited.Any(b => _loadedFieldSnapshots[b] == MultiValueMarker) &&
+            !ConfirmMultiOverwrite($"選取的 {selectedFrames.Count} 格中心點原本不一致，確定要同步覆寫嗎？"))
+        {
+            RestoreEditedFields(allBoxes);
+            return;
+        }
 
         StopPlayback();
-        CommitFrameMutation(
-            f with { CenterX = cx, CenterY = cy },
+        var updated = selectedFrames.Select(f => f with
+        {
+            CenterX = IsFieldEdited(TxtCenterX) ? cx : f.CenterX,
+            CenterY = IsFieldEdited(TxtCenterY) ? cy : f.CenterY
+        }).ToList();
+
+        CommitMultiFrameChanges(
+            updated,
+            indices,
+            primaryIdx,
             new EditTargetRef(EditTargetKind.Center, 0),
             pushUndo: true,
-            keepInspectorFocus: true,
-            refreshOnion: true);
+            refreshCanvas: true,
+            keepFocus: true);
     }
 
     private void BoxField_KeyDown(object sender, KeyEventArgs e)
@@ -2135,123 +2233,132 @@ public partial class CharacterEditorView : UserControl
 
     private void CommitBoxFields()
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        EditTargetRef? target = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-        if (f == null || target == null) return;
+        TextBox[] allBoxes =
+        [
+            TxtBoxX, TxtBoxY, TxtBoxW, TxtBoxH, TxtBoxKind,
+            TxtItrInjury, TxtItrFall, TxtItrBdefend, TxtItrEffect,
+            TxtItrDvx, TxtItrDvy, TxtItrVrest, TxtItrArest, TxtItrZwidth
+        ];
+        var edited = allBoxes.Where(IsFieldEdited).ToList();
+        if (edited.Count == 0) return;
 
-        if (!TryParseDouble(TxtBoxX.Text, out double bx) ||
-            !TryParseDouble(TxtBoxY.Text, out double by) ||
-            !TryParseDouble(TxtBoxW.Text, out double bw) ||
-            !TryParseDouble(TxtBoxH.Text, out double bh) ||
-            !TryParseInt(TxtBoxKind.Text, out int kind))
+        var selectedFrames = GetSelectedFrames(out var indices, out int primaryIdx);
+        Lf2Frame? primary = _session.GetFrame(primaryIdx);
+        EditTargetRef? target = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
+        if (primary == null || target == null || (target.Kind != EditTargetKind.Body && target.Kind != EditTargetKind.Itr))
+            return;
+
+        double bx = 0, by = 0, bw = 0, bh = 0;
+        int kind = 0, inj = 0, fall = 0, bdef = 0, eff = 0, dvx = 0, dvy = 0, vrest = 0, arest = 0, zw = 0;
+        if ((IsFieldEdited(TxtBoxX) && !TryParseDouble(TxtBoxX.Text, out bx)) ||
+            (IsFieldEdited(TxtBoxY) && !TryParseDouble(TxtBoxY.Text, out by)) ||
+            (IsFieldEdited(TxtBoxW) && !TryParseDouble(TxtBoxW.Text, out bw)) ||
+            (IsFieldEdited(TxtBoxH) && !TryParseDouble(TxtBoxH.Text, out bh)) ||
+            (IsFieldEdited(TxtBoxKind) && !TryParseInt(TxtBoxKind.Text, out kind)) ||
+            (IsFieldEdited(TxtItrInjury) && !TryParseInt(TxtItrInjury.Text, out inj)) ||
+            (IsFieldEdited(TxtItrFall) && !TryParseInt(TxtItrFall.Text, out fall)) ||
+            (IsFieldEdited(TxtItrBdefend) && !TryParseInt(TxtItrBdefend.Text, out bdef)) ||
+            (IsFieldEdited(TxtItrEffect) && !TryParseInt(TxtItrEffect.Text, out eff)) ||
+            (IsFieldEdited(TxtItrDvx) && !TryParseInt(TxtItrDvx.Text, out dvx)) ||
+            (IsFieldEdited(TxtItrDvy) && !TryParseInt(TxtItrDvy.Text, out dvy)) ||
+            (IsFieldEdited(TxtItrVrest) && !TryParseInt(TxtItrVrest.Text, out vrest)) ||
+            (IsFieldEdited(TxtItrArest) && !TryParseInt(TxtItrArest.Text, out arest)) ||
+            (IsFieldEdited(TxtItrZwidth) && !TryParseInt(TxtItrZwidth.Text, out zw)))
         {
-            LoadSelectedTargetIntoInspector();
+            RestoreEditedFields(allBoxes);
             return;
         }
 
-        bw = Math.Max(0.1, bw);
-        bh = Math.Max(0.1, bh);
+        if (IsFieldEdited(TxtBoxW)) bw = Math.Max(0.1, bw);
+        if (IsFieldEdited(TxtBoxH)) bh = Math.Max(0.1, bh);
 
-        int rx = (int)Math.Round(bx, MidpointRounding.AwayFromZero);
-        int ry = (int)Math.Round(by, MidpointRounding.AwayFromZero);
-        int rw = Math.Max(1, (int)Math.Round(bw, MidpointRounding.AwayFromZero));
-        int rh = Math.Max(1, (int)Math.Round(bh, MidpointRounding.AwayFromZero));
-
-        Lf2Frame? updated = null;
-
-        if (target.Kind == EditTargetKind.Body && target.Index < f.Bodies.Count)
+        bool isBdy = target.Kind == EditTargetKind.Body;
+        int missingCount = selectedFrames.Count(f => target.Index >= (isBdy ? f.Bodies.Count : f.Itrs.Count));
+        if (selectedFrames.Count > 1 && (missingCount > 0 || edited.Any(b => _loadedFieldSnapshots[b] == MultiValueMarker)))
         {
-            var bdys = f.Bodies.ToList();
-            Lf2Box oldB = bdys[target.Index];
-            if (Math.Abs((oldB.ExactX ?? oldB.X) - bx) < 1e-9 &&
-                Math.Abs((oldB.ExactY ?? oldB.Y) - by) < 1e-9 &&
-                Math.Abs((oldB.ExactW ?? oldB.W) - bw) < 1e-9 &&
-                Math.Abs((oldB.ExactH ?? oldB.H) - bh) < 1e-9 &&
-                oldB.Kind == kind)
+            string warn = missingCount > 0
+                ? $"選取的 {selectedFrames.Count} 格中有 {missingCount} 格原本沒有「{(isBdy ? "受擊框" : "攻擊框")} #{target.Index + 1}」，確定要同步補寫到全部 {selectedFrames.Count} 格嗎？"
+                : $"選取的 {selectedFrames.Count} 格中，該欄位的原本數值不一致，確定要全部同步覆寫嗎？";
+            if (!ConfirmMultiOverwrite(warn))
             {
+                RestoreEditedFields(allBoxes);
                 return;
             }
+        }
 
-            bdys[target.Index] = oldB with
+        StopPlayback();
+        Lf2Box primaryBox = isBdy ? primary.Bodies[target.Index] : primary.Itrs[target.Index];
+        Lf2Box ApplyBoxEdits(Lf2Box src)
+        {
+            double nx = IsFieldEdited(TxtBoxX) ? bx : (src.ExactX ?? src.X);
+            double ny = IsFieldEdited(TxtBoxY) ? by : (src.ExactY ?? src.Y);
+            double nw = IsFieldEdited(TxtBoxW) ? bw : (src.ExactW ?? src.W);
+            double nh = IsFieldEdited(TxtBoxH) ? bh : (src.ExactH ?? src.H);
+            var nextBox = src with
             {
-                Kind = kind,
-                X = rx,
-                Y = ry,
-                W = rw,
-                H = rh,
-                ExactX = bx,
-                ExactY = by,
-                ExactW = bw,
-                ExactH = bh
+                Kind = IsFieldEdited(TxtBoxKind) ? kind : src.Kind,
+                X = (int)Math.Round(nx, MidpointRounding.AwayFromZero),
+                Y = (int)Math.Round(ny, MidpointRounding.AwayFromZero),
+                W = Math.Max(1, (int)Math.Round(nw, MidpointRounding.AwayFromZero)),
+                H = Math.Max(1, (int)Math.Round(nh, MidpointRounding.AwayFromZero)),
+                ExactX = nx,
+                ExactY = ny,
+                ExactW = nw,
+                ExactH = nh
             };
-            updated = f with { Bodies = bdys };
-        }
-        else if (target.Kind == EditTargetKind.Itr && target.Index < f.Itrs.Count)
-        {
-            if (!TryParseInt(TxtItrInjury.Text, out int inj) ||
-                !TryParseInt(TxtItrFall.Text, out int fall) ||
-                !TryParseInt(TxtItrBdefend.Text, out int bdef) ||
-                !TryParseInt(TxtItrEffect.Text, out int eff) ||
-                !TryParseInt(TxtItrDvx.Text, out int dvx) ||
-                !TryParseInt(TxtItrDvy.Text, out int dvy) ||
-                !TryParseInt(TxtItrVrest.Text, out int vrest) ||
-                !TryParseInt(TxtItrArest.Text, out int arest) ||
-                !TryParseInt(TxtItrZwidth.Text, out int zw))
+
+            if (!isBdy)
             {
-                LoadSelectedTargetIntoInspector();
-                return;
+                nextBox = nextBox with
+                {
+                    Injury = IsFieldEdited(TxtItrInjury) ? (inj == 0 ? null : inj) : src.Injury,
+                    Fall = IsFieldEdited(TxtItrFall) ? (fall == 0 ? null : fall) : src.Fall,
+                    Bdefend = IsFieldEdited(TxtItrBdefend) ? (bdef == 0 ? null : bdef) : src.Bdefend,
+                    Effect = IsFieldEdited(TxtItrEffect) ? (eff == 0 ? null : eff) : src.Effect,
+                    Dvx = IsFieldEdited(TxtItrDvx) ? (dvx == 0 ? null : dvx) : src.Dvx,
+                    Dvy = IsFieldEdited(TxtItrDvy) ? (dvy == 0 ? null : dvy) : src.Dvy,
+                    Vrest = IsFieldEdited(TxtItrVrest) ? (vrest == 0 ? null : vrest) : src.Vrest,
+                    Arest = IsFieldEdited(TxtItrArest) ? (arest == 0 ? null : arest) : src.Arest,
+                    Zwidth = IsFieldEdited(TxtItrZwidth) ? (zw == 0 ? null : zw) : src.Zwidth
+                };
             }
-
-            var itrs = f.Itrs.ToList();
-            Lf2Box oldI = itrs[target.Index];
-            if (Math.Abs((oldI.ExactX ?? oldI.X) - bx) < 1e-9 &&
-                Math.Abs((oldI.ExactY ?? oldI.Y) - by) < 1e-9 &&
-                Math.Abs((oldI.ExactW ?? oldI.W) - bw) < 1e-9 &&
-                Math.Abs((oldI.ExactH ?? oldI.H) - bh) < 1e-9 &&
-                oldI.Kind == kind &&
-                (oldI.Injury ?? 0) == inj && (oldI.Fall ?? 0) == fall && (oldI.Bdefend ?? 0) == bdef &&
-                (oldI.Effect ?? 0) == eff && (oldI.Dvx ?? 0) == dvx && (oldI.Dvy ?? 0) == dvy &&
-                (oldI.Vrest ?? 0) == vrest && (oldI.Arest ?? 0) == arest && (oldI.Zwidth ?? 0) == zw)
-            {
-                return;
-            }
-
-            itrs[target.Index] = oldI with
-            {
-                Kind = kind,
-                X = rx,
-                Y = ry,
-                W = rw,
-                H = rh,
-                ExactX = bx,
-                ExactY = by,
-                ExactW = bw,
-                ExactH = bh,
-                Injury = inj == 0 ? null : inj,
-                Fall = fall == 0 ? null : fall,
-                Bdefend = bdef == 0 ? null : bdef,
-                Effect = eff == 0 ? null : eff,
-                Dvx = dvx == 0 ? null : dvx,
-                Dvy = dvy == 0 ? null : dvy,
-                Vrest = vrest == 0 ? null : vrest,
-                Arest = arest == 0 ? null : arest,
-                Zwidth = zw == 0 ? null : zw
-            };
-            updated = f with { Itrs = itrs };
+            return nextBox;
         }
 
-        if (updated != null)
+        var updated = new List<Lf2Frame>(selectedFrames.Count);
+        foreach (Lf2Frame f in selectedFrames)
         {
-            StopPlayback();
-            CommitFrameMutation(updated, target, pushUndo: true, keepInspectorFocus: true);
+            if (isBdy)
+            {
+                var list = f.Bodies.ToList();
+                if (target.Index < list.Count) list[target.Index] = ApplyBoxEdits(list[target.Index]);
+                else list.Add(ApplyBoxEdits(primaryBox with { ExtraAttrs = primaryBox.ExtraAttrs?.ToList() }));
+                updated.Add(f with { Bodies = list });
+            }
+            else
+            {
+                var list = f.Itrs.ToList();
+                if (target.Index < list.Count) list[target.Index] = ApplyBoxEdits(list[target.Index]);
+                else list.Add(ApplyBoxEdits(primaryBox with { ExtraAttrs = primaryBox.ExtraAttrs?.ToList() }));
+                updated.Add(f with { Itrs = list });
+            }
         }
+
+        CommitMultiFrameChanges(
+            updated,
+            indices,
+            primaryIdx,
+            target,
+            pushUndo: true,
+            refreshCanvas: false,
+            keepFocus: true);
     }
 
     private void PointField_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
         {
-            CommitPointFields(sender);
+            CommitPointFields();
             Focus();
         }
     }
@@ -2259,98 +2366,131 @@ public partial class CharacterEditorView : UserControl
     private void PointField_Commit(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized || _suppressEditorFields) return;
-        CommitPointFields(sender);
+        CommitPointFields();
     }
 
     private void CmbWpointCover_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_isInitialized || _suppressEditorFields) return;
-        CommitPointFields(sender);
+        CommitPointFields();
     }
 
-    private void CommitPointFields(object sourceControl)
+    private void CommitPointFields()
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        EditTargetRef? target = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-        if (f == null || target?.Kind != EditTargetKind.Point || target.Index >= f.Points.Count) return;
+        TextBox[] allBoxes = [TxtPointX, TxtPointY, TxtPointKind, TxtWpointAct];
+        var edited = allBoxes.Where(IsFieldEdited).ToList();
 
-        if (!TryParseDouble(TxtPointX.Text, out double nx) ||
-            !TryParseDouble(TxtPointY.Text, out double ny))
+        var selectedFrames = GetSelectedFrames(out var indices, out int primaryIdx);
+        Lf2Frame? primary = _session.GetFrame(primaryIdx);
+        EditTargetRef? target = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
+        if (primary == null || target?.Kind != EditTargetKind.Point || target.Index >= primary.Points.Count)
+            return;
+
+        Lf2Point primaryPt = primary.Points[target.Index];
+        bool isW = string.Equals(primaryPt.Tag, "w", StringComparison.OrdinalIgnoreCase);
+        bool coverChanged = isW &&
+                            CmbWpointCover.SelectedIndex >= 0 &&
+                            CmbWpointCover.SelectedIndex != _loadedWpointCoverSnapshot;
+
+        if (edited.Count == 0 && !coverChanged) return;
+
+        double nx = 0, ny = 0;
+        int pk = 0, newWact = 0;
+        if ((IsFieldEdited(TxtPointX) && !TryParseDouble(TxtPointX.Text, out nx)) ||
+            (IsFieldEdited(TxtPointY) && !TryParseDouble(TxtPointY.Text, out ny)) ||
+            (IsFieldEdited(TxtPointKind) && !TryParseInt(TxtPointKind.Text, out pk)) ||
+            (IsFieldEdited(TxtWpointAct) && !TryParseInt(TxtWpointAct.Text, out newWact)))
         {
-            LoadSelectedTargetIntoInspector();
+            RestoreEditedFields(allBoxes);
+            RestoreCoverSelection();
             return;
         }
 
-        var pts = f.Points.ToList();
-        Lf2Point oldP = pts[target.Index];
+        if (IsFieldEdited(TxtWpointAct)) newWact = Math.Max(0, newWact);
 
-        int? newKind = oldP.Kind;
-        if (oldP.Kind.HasValue)
+        int missingCount = selectedFrames.Count(f =>
+            target.Index >= f.Points.Count ||
+            !string.Equals(f.Points[target.Index].Tag, primaryPt.Tag, StringComparison.OrdinalIgnoreCase));
+
+        bool hasMultiConflict = missingCount > 0 ||
+                                edited.Any(b => _loadedFieldSnapshots[b] == MultiValueMarker) ||
+                                (coverChanged && _loadedWpointCoverSnapshot == -1);
+
+        if (selectedFrames.Count > 1 && hasMultiConflict)
         {
-            if (!TryParseInt(TxtPointKind.Text, out int pk))
+            string warn = missingCount > 0
+                ? $"選取的 {selectedFrames.Count} 格中有 {missingCount} 格原本沒有這個點位，確定要同步補寫到全部 {selectedFrames.Count} 格嗎？"
+                : $"選取的 {selectedFrames.Count} 格中，該點位欄位的原本設定不一致，確定要全部同步覆寫嗎？";
+            if (!ConfirmMultiOverwrite(warn))
             {
-                LoadSelectedTargetIntoInspector();
+                RestoreEditedFields(allBoxes);
+                RestoreCoverSelection();
                 return;
             }
-            newKind = pk;
-        }
-
-        bool isW = string.Equals(oldP.Tag, "w", StringComparison.OrdinalIgnoreCase);
-        if (isW)
-        {
-            if (!TryParseInt(TxtWpointAct.Text, out int newWact))
-            {
-                LoadSelectedTargetIntoInspector();
-                return;
-            }
-
-            newWact = Math.Max(0, newWact);
-            bool wactChanged = ReferenceEquals(sourceControl, TxtWpointAct)
-                || (oldP.Weaponact ?? oldP.SubValue ?? 0) != newWact;
-            int? finalWact = wactChanged ? newWact : (oldP.Weaponact ?? oldP.SubValue);
-
-            int selectedCover = CmbWpointCover.SelectedIndex == 1 ? 1 : 0;
-            int? newCover = ReferenceEquals(sourceControl, CmbWpointCover) ? selectedCover : oldP.Cover;
-
-            if (Math.Abs(oldP.X - nx) < 1e-9 &&
-                Math.Abs(oldP.Y - ny) < 1e-9 &&
-                oldP.Kind == newKind &&
-                (oldP.Weaponact ?? oldP.SubValue) == finalWact &&
-                oldP.Cover == newCover)
-            {
-                return;
-            }
-
-            pts[target.Index] = oldP with
-            {
-                X = nx,
-                Y = ny,
-                Kind = newKind,
-                SubValue = finalWact,
-                Weaponact = finalWact,
-                Cover = newCover,
-                Label = finalWact.HasValue ? $"w:{finalWact.Value}" : "w"
-            };
-        }
-        else
-        {
-            if (Math.Abs(oldP.X - nx) < 1e-9 &&
-                Math.Abs(oldP.Y - ny) < 1e-9 &&
-                oldP.Kind == newKind)
-            {
-                return;
-            }
-
-            pts[target.Index] = oldP with { X = nx, Y = ny, Kind = newKind };
         }
 
         StopPlayback();
-        CommitFrameMutation(
-            f with { Points = pts },
+        Lf2Point ApplyPtEdits(Lf2Point src)
+        {
+            var res = src with
+            {
+                X = IsFieldEdited(TxtPointX) ? nx : src.X,
+                Y = IsFieldEdited(TxtPointY) ? ny : src.Y,
+                Kind = IsFieldEdited(TxtPointKind) ? pk : src.Kind
+            };
+
+            if (string.Equals(src.Tag, "w", StringComparison.OrdinalIgnoreCase))
+            {
+                int? finalWact = IsFieldEdited(TxtWpointAct)
+                    ? newWact
+                    : (src.Weaponact ?? src.SubValue);
+                int? finalCover = coverChanged
+                    ? CmbWpointCover.SelectedIndex
+                    : src.Cover;
+
+                res = res with
+                {
+                    SubValue = finalWact,
+                    Weaponact = finalWact,
+                    Cover = finalCover,
+                    Label = finalWact.HasValue ? $"w:{finalWact.Value}" : "w"
+                };
+            }
+            return res;
+        }
+
+        var updated = new List<Lf2Frame>(selectedFrames.Count);
+        foreach (Lf2Frame f in selectedFrames)
+        {
+            var pts = f.Points.ToList();
+            if (target.Index < pts.Count &&
+                string.Equals(pts[target.Index].Tag, primaryPt.Tag, StringComparison.OrdinalIgnoreCase))
+            {
+                pts[target.Index] = ApplyPtEdits(pts[target.Index]);
+            }
+            else
+            {
+                pts.Add(ApplyPtEdits(primaryPt with { ExtraAttrs = primaryPt.ExtraAttrs?.ToList() }));
+            }
+            updated.Add(f with { Points = pts });
+        }
+
+        CommitMultiFrameChanges(
+            updated,
+            indices,
+            primaryIdx,
             target,
             pushUndo: true,
-            keepInspectorFocus: true,
-            recomputeWeapons: isW);
+            refreshCanvas: false,
+            keepFocus: true,
+            refreshWeapons: isW);
+    }
+
+    private void RestoreCoverSelection()
+    {
+        _suppressEditorFields = true;
+        CmbWpointCover.SelectedIndex = _loadedWpointCoverSnapshot >= 0 ? _loadedWpointCoverSnapshot : -1;
+        _suppressEditorFields = false;
     }
 
     private static bool TryParseInt(string raw, out int value) =>
@@ -2359,44 +2499,54 @@ public partial class CharacterEditorView : UserControl
     private static bool TryParseDouble(string raw, out double value) =>
         double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
 
-    // === 元素增刪複製與微調 ===
+    // === 元素增刪複製微調（支援多選同步覆寫與差異確認） ===
 
-    private void BtnAddBdy_Click(object sender, RoutedEventArgs e)
-    {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        if (f == null) return;
-        StopPlayback();
-        var (updated, target) = FrameEditSession.CreateAddBody(f);
-        CommitFrameMutation(updated, target, pushUndo: true);
-    }
+    private void BtnAddBdy_Click(object sender, RoutedEventArgs e) =>
+        AddElementAcrossSelection(f => FrameEditSession.CreateAddBody(f), "受擊框", f => f.Bodies.Count, isWpoint: false);
 
-    private void BtnAddItr_Click(object sender, RoutedEventArgs e)
-    {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        if (f == null) return;
-        StopPlayback();
-        var (updated, target) = FrameEditSession.CreateAddItr(f);
-        CommitFrameMutation(updated, target, pushUndo: true);
-    }
+    private void BtnAddItr_Click(object sender, RoutedEventArgs e) =>
+        AddElementAcrossSelection(f => FrameEditSession.CreateAddItr(f), "攻擊框", f => f.Itrs.Count, isWpoint: false);
 
-    private void BtnAddWpoint_Click(object sender, RoutedEventArgs e)
-    {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        if (f == null) return;
-        StopPlayback();
-        var (updated, target) = FrameEditSession.CreateAddPoint(f, "w");
-        CommitFrameMutation(updated, target, pushUndo: true, recomputeWeapons: true);
-        SetStatusSuccess("已新增持武點 (wpoint)。");
-    }
+    private void BtnAddWpoint_Click(object sender, RoutedEventArgs e) =>
+        AddElementAcrossSelection(f => FrameEditSession.CreateAddPoint(f, "w"), "持武點", f => f.Points.Count, isWpoint: true);
 
-    private void BtnAddBpoint_Click(object sender, RoutedEventArgs e)
+    private void BtnAddBpoint_Click(object sender, RoutedEventArgs e) =>
+        AddElementAcrossSelection(f => FrameEditSession.CreateAddPoint(f, "bp"), "血點", f => f.Points.Count, isWpoint: false);
+
+    private void AddElementAcrossSelection(
+        Func<Lf2Frame, (Lf2Frame Frame, EditTargetRef Target)> mutator,
+        string elementName,
+        Func<Lf2Frame, int> countSelector,
+        bool isWpoint)
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
-        if (f == null) return;
+        var frames = GetSelectedFrames(out var indices, out int primaryIdx);
+        if (frames.Count == 0) return;
+
+        if (frames.Count > 1 &&
+            frames.Select(countSelector).Distinct().Count() > 1 &&
+            !ConfirmMultiOverwrite($"選取的 {frames.Count} 格原本「{elementName}」數量不同，確定要在全部 {frames.Count} 格都新增嗎？"))
+        {
+            return;
+        }
+
         StopPlayback();
-        var (updated, target) = FrameEditSession.CreateAddPoint(f, "bp");
-        CommitFrameMutation(updated, target, pushUndo: true);
-        SetStatusSuccess("已新增血點 (bpoint)。");
+        EditTargetRef? selTarget = null;
+        var updated = new List<Lf2Frame>(frames.Count);
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var res = mutator(frames[i]);
+            updated.Add(res.Frame);
+            if (indices[i] == primaryIdx) selTarget = res.Target;
+        }
+
+        CommitMultiFrameChanges(
+            updated,
+            indices,
+            primaryIdx,
+            selTarget ?? new EditTargetRef(EditTargetKind.Frame, 0),
+            pushUndo: true,
+            refreshCanvas: false,
+            refreshWeapons: isWpoint);
     }
 
     private void BtnDuplicateTarget_Click(object sender, RoutedEventArgs e) => DuplicateSelectedTarget(mirror: false);
@@ -2404,151 +2554,262 @@ public partial class CharacterEditorView : UserControl
 
     private void DuplicateSelectedTarget(bool mirror)
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        var frames = GetSelectedFrames(out var indices, out int primaryIdx);
+        Lf2Frame? primary = _session.GetFrame(primaryIdx);
         EditTargetRef? sel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-        if (f == null || sel == null) return;
+        if (primary == null || sel == null || frames.Count == 0) return;
 
-        var res = FrameEditSession.CreateDuplicateBox(f, sel, mirror);
-        if (res == null) return;
+        if (frames.Count > 1 &&
+            HasTargetDifferences(frames, primary, sel, out string diffTitle) &&
+            !ConfirmMultiOverwrite($"選取的 {frames.Count} 格原本「{diffTitle}」不一致（或部分影格缺少該框），確定要同步{(mirror ? "鏡像" : "複製")}嗎？"))
+        {
+            return;
+        }
 
         StopPlayback();
-        CommitFrameMutation(res.Value.Frame, res.Value.Target, pushUndo: true);
-        SetStatusSuccess(mirror ? "已以中心橫軸鏡像複製判定框。" : "已複製判定框。");
+        EditTargetRef? nextTarget = null;
+        var updated = new List<Lf2Frame>(frames.Count);
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var res = FrameEditSession.CreateDuplicateBox(frames[i], sel, mirror);
+            if (res != null)
+            {
+                updated.Add(res.Value.Frame);
+                if (indices[i] == primaryIdx) nextTarget = res.Value.Target;
+            }
+        }
+
+        if (updated.Count > 0)
+        {
+            CommitMultiFrameChanges(
+                updated,
+                indices,
+                primaryIdx,
+                nextTarget ?? sel,
+                pushUndo: true,
+                refreshCanvas: false);
+            SetStatusSuccess(mirror ? "已以中心橫軸鏡像複製判定框。" : "已複製判定框。");
+        }
     }
 
     private void BtnDeleteTarget_Click(object sender, RoutedEventArgs e) => DeleteSelectedTarget();
 
     private void DeleteSelectedTarget()
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        var frames = GetSelectedFrames(out var indices, out int primaryIdx);
+        Lf2Frame? primary = _session.GetFrame(primaryIdx);
         EditTargetRef? sel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-        if (f == null || sel == null) return;
+        if (primary == null || sel == null || frames.Count == 0) return;
 
-        var res = FrameEditSession.CreateDeleteTarget(f, sel);
-        if (res == null) return;
+        if (frames.Count > 1 &&
+            HasTargetDifferences(frames, primary, sel, out string diffTitle) &&
+            !ConfirmMultiOverwrite($"選取的 {frames.Count} 格原本「{diffTitle}」位置或數量不盡相同，確定要一起刪除這個元件嗎？"))
+        {
+            return;
+        }
 
         StopPlayback();
         bool wasPoint = sel.Kind == EditTargetKind.Point;
-        CommitFrameMutation(res.Value.Frame, res.Value.NextSelection, pushUndo: true, recomputeWeapons: wasPoint);
+        EditTargetRef? nextTarget = null;
+        var updated = new List<Lf2Frame>(frames.Count);
+
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var res = FrameEditSession.CreateDeleteTarget(frames[i], sel);
+            if (res != null)
+            {
+                updated.Add(res.Value.Frame);
+                if (indices[i] == primaryIdx) nextTarget = res.Value.NextSelection;
+            }
+        }
+
+        if (updated.Count > 0)
+        {
+            CommitMultiFrameChanges(
+                updated,
+                indices,
+                primaryIdx,
+                nextTarget ?? new EditTargetRef(EditTargetKind.Frame, 0),
+                pushUndo: true,
+                refreshCanvas: false,
+                refreshWeapons: wasPoint);
+        }
     }
 
     private void NudgeSelectedTarget(int dx, int dy)
     {
-        Lf2Frame? f = _session.GetFrame(ListFrames.SelectedIndex);
+        var frames = GetSelectedFrames(out var indices, out int primaryIdx);
+        Lf2Frame? primary = _session.GetFrame(primaryIdx);
         EditTargetRef? sel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-        if (f == null || sel == null) return;
+        if (primary == null || sel == null || frames.Count == 0) return;
 
-        Lf2Frame? updated = FrameEditSession.CreateNudgeTarget(f, sel, dx, dy);
-        if (updated == null) return;
+        Lf2Frame? nudgedPrimary = FrameEditSession.CreateNudgeTarget(primary, sel, dx, dy);
+        if (nudgedPrimary == null) return;
+
+        if (frames.Count > 1 &&
+            HasTargetDifferences(frames, primary, sel, out string diffTitle) &&
+            !ConfirmMultiOverwrite($"選取的 {frames.Count} 格中，部分影格原本的「{diffTitle}」不同，確定要同步覆寫並對齊微調後的位置嗎？"))
+        {
+            return;
+        }
 
         StopPlayback();
-        bool isW = sel.Kind == EditTargetKind.Point
-            && sel.Index < f.Points.Count
-            && string.Equals(f.Points[sel.Index].Tag, "w", StringComparison.OrdinalIgnoreCase);
+        bool isW = sel.Kind == EditTargetKind.Point &&
+            sel.Index < primary.Points.Count &&
+            string.Equals(primary.Points[sel.Index].Tag, "w", StringComparison.OrdinalIgnoreCase);
 
-        CommitFrameMutation(
+        var updated = frames.Select(f => ApplyTargetClone(f, nudgedPrimary, sel)).ToList();
+        CommitMultiFrameChanges(
             updated,
+            indices,
+            primaryIdx,
             sel,
             pushUndo: true,
-            keepInspectorFocus: false,
-            recomputeWeapons: isW,
-            refreshOnion: sel.Kind == EditTargetKind.Center);
+            refreshCanvas: sel.Kind == EditTargetKind.Center,
+            refreshWeapons: isW);
     }
 
-    private void BtnUndo_Click(object sender, RoutedEventArgs e) => PerformUndo();
-    private void BtnRedo_Click(object sender, RoutedEventArgs e) => PerformRedo();
+    private static bool ConfirmMultiOverwrite(string message) =>
+        MessageBox.Show(message, "多選同步確認", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
 
-    private void PerformUndo()
+    private static bool HasTargetDifferences(
+        IReadOnlyList<Lf2Frame> frames,
+        Lf2Frame primary,
+        EditTargetRef target,
+        out string title)
     {
-        if (!_session.CanUndo) return;
-        CloseAllPopups();
-        StopPlayback();
-        int curFrameIdx = Math.Clamp(ListFrames.SelectedIndex, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
-        EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-
-        if (!_session.Undo(out string? err))
+        switch (target.Kind)
         {
-            SetStatusError(err ?? "復原失敗。");
-            return;
-        }
+            case EditTargetKind.Center:
+                title = "中心點";
+                return frames.Any(f => f.CenterX != primary.CenterX || f.CenterY != primary.CenterY);
 
-        int clampedIdx = Math.Clamp(curFrameIdx, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
-        PopulateFrameList(clampedIdx);
-        UpdateSessionUiState();
-        RefreshEditTargetList(curSel);
-        RenderCurrentFrame();
-        SetStatusSuccess("已復原上一步操作。");
+            case EditTargetKind.Body:
+                title = $"受擊框 #{target.Index + 1}";
+                if (target.Index >= primary.Bodies.Count) return true;
+                Lf2Box pBdy = primary.Bodies[target.Index];
+                return frames.Any(f => target.Index >= f.Bodies.Count || !AreBoxesGeomEqual(f.Bodies[target.Index], pBdy));
+
+            case EditTargetKind.Itr:
+                title = $"攻擊框 #{target.Index + 1}";
+                if (target.Index >= primary.Itrs.Count) return true;
+                Lf2Box pItr = primary.Itrs[target.Index];
+                return frames.Any(f => target.Index >= f.Itrs.Count || !AreBoxesGeomEqual(f.Itrs[target.Index], pItr));
+
+            case EditTargetKind.Point:
+                title = $"點位 #{target.Index + 1}";
+                if (target.Index >= primary.Points.Count) return true;
+                Lf2Point pPt = primary.Points[target.Index];
+                return frames.Any(f => target.Index >= f.Points.Count || !ArePointsEqual(f.Points[target.Index], pPt));
+
+            default:
+                title = "影格";
+                return false;
+        }
     }
 
-    private void PerformRedo()
+    private static bool AreBoxesGeomEqual(Lf2Box a, Lf2Box b) =>
+        Math.Abs((a.ExactX ?? a.X) - (b.ExactX ?? b.X)) < 1e-9 &&
+        Math.Abs((a.ExactY ?? a.Y) - (b.ExactY ?? b.Y)) < 1e-9 &&
+        Math.Abs((a.ExactW ?? a.W) - (b.ExactW ?? b.W)) < 1e-9 &&
+        Math.Abs((a.ExactH ?? a.H) - (b.ExactH ?? b.H)) < 1e-9;
+
+    private static bool ArePointsEqual(Lf2Point a, Lf2Point b) =>
+        string.Equals(a.Tag, b.Tag, StringComparison.OrdinalIgnoreCase) &&
+        Math.Abs(a.X - b.X) < 1e-9 &&
+        Math.Abs(a.Y - b.Y) < 1e-9 &&
+        a.Kind == b.Kind &&
+        (a.Weaponact ?? a.SubValue) == (b.Weaponact ?? b.SubValue) &&
+        (a.Cover ?? 0) == (b.Cover ?? 0);
+
+    private static Lf2Frame ApplyTargetClone(Lf2Frame dst, Lf2Frame src, EditTargetRef target)
     {
-        if (!_session.CanRedo) return;
-        CloseAllPopups();
-        StopPlayback();
-        int curFrameIdx = Math.Clamp(ListFrames.SelectedIndex, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
-        EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
-
-        if (!_session.Redo(out string? err))
+        switch (target.Kind)
         {
-            SetStatusError(err ?? "重做失敗。");
-            return;
-        }
+            case EditTargetKind.Center:
+                return dst with { CenterX = src.CenterX, CenterY = src.CenterY };
 
-        int clampedIdx = Math.Clamp(curFrameIdx, 0, Math.Max(0, (_session.Document?.Frames.Count ?? 1) - 1));
-        PopulateFrameList(clampedIdx);
-        UpdateSessionUiState();
-        RefreshEditTargetList(curSel);
-        RenderCurrentFrame();
-        SetStatusSuccess("已重做上一步操作。");
+            case EditTargetKind.Body when target.Index < src.Bodies.Count:
+            {
+                Lf2Box copy = src.Bodies[target.Index] with { ExtraAttrs = src.Bodies[target.Index].ExtraAttrs?.ToList() };
+                var list = dst.Bodies.ToList();
+                if (target.Index < list.Count) list[target.Index] = copy;
+                else list.Add(copy);
+                return dst with { Bodies = list };
+            }
+
+            case EditTargetKind.Itr when target.Index < src.Itrs.Count:
+            {
+                Lf2Box copy = src.Itrs[target.Index] with { ExtraAttrs = src.Itrs[target.Index].ExtraAttrs?.ToList() };
+                var list = dst.Itrs.ToList();
+                if (target.Index < list.Count) list[target.Index] = copy;
+                else list.Add(copy);
+                return dst with { Itrs = list };
+            }
+
+            case EditTargetKind.Point when target.Index < src.Points.Count:
+            {
+                Lf2Point copy = src.Points[target.Index] with { ExtraAttrs = src.Points[target.Index].ExtraAttrs?.ToList() };
+                var list = dst.Points.ToList();
+                if (target.Index < list.Count) list[target.Index] = copy;
+                else list.Add(copy);
+                return dst with { Points = list };
+            }
+
+            default:
+                return dst;
+        }
     }
 
-    private void CommitFrameMutation(
-        Lf2Frame updatedFrame,
+    private void CommitSingleFrameMutation(Lf2Frame updatedFrame, EditTargetRef selectTarget, bool pushUndo, bool keepInspectorFocus)
+    {
+        int primaryIdx = GetPrimarySelectedFrameIndex();
+        CommitMultiFrameChanges([updatedFrame], [primaryIdx], primaryIdx, selectTarget, pushUndo, refreshCanvas: false, keepFocus: keepInspectorFocus);
+    }
+
+    private void CommitMultiFrameChanges(
+        IReadOnlyList<Lf2Frame> updatedFrames,
+        IReadOnlyList<int> selectedIndices,
+        int primaryIndex,
         EditTargetRef selectTarget,
         bool pushUndo,
-        bool keepInspectorFocus = false,
-        bool recomputeWeapons = false,
-        bool reloadMainSprite = false,
-        bool refreshOnion = false)
+        bool refreshCanvas,
+        bool keepFocus = false,
+        bool refreshWeapons = false,
+        bool refreshAllListEntries = false)
     {
-        if (!_session.CommitFrameMutation(updatedFrame, pushUndo, out string? error))
+        if (!_session.CommitMultiFrameMutation(updatedFrames, pushUndo, out string? error))
         {
             SetStatusError(error ?? "局部更新失敗。");
             return;
         }
 
+        if (refreshAllListEntries)
+            PopulateFrameList(selectedIndices, primaryIndex);
+        else
+            RefreshFrameListEntries(selectedIndices);
+
         UpdateSessionUiState();
 
-        if (!keepInspectorFocus)
-        {
+        if (!keepFocus)
             RefreshEditTargetList(selectTarget);
-        }
         else
-        {
-            UpdateTargetItemText(selectTarget, updatedFrame);
-            if (selectTarget.Kind == EditTargetKind.Point)
-            {
-                LoadSelectedTargetIntoInspector();
-            }
-        }
+            LoadSelectedTargetIntoInspector();
 
-        if (reloadMainSprite)
+        if (refreshCanvas)
         {
             RenderCurrentFrame();
             return;
         }
 
-        Lf2Frame? parsedUpdated = _session.GetFrame(ListFrames.SelectedIndex) ?? updatedFrame;
-        _stage.UpdateFrameAndSelection(parsedUpdated, selectTarget);
-
-        if (refreshOnion)
+        Lf2Frame? parsedPrimary = _session.GetFrame(primaryIndex);
+        if (parsedPrimary != null)
         {
-            RefreshOnionSkinOnly();
-        }
-
-        if (recomputeWeapons)
-        {
-            RefreshExternalWeaponOverlay(parsedUpdated);
+            _stage.UpdateFrameAndSelection(parsedPrimary, selectTarget);
+            if (refreshWeapons)
+            {
+                RefreshExternalWeaponOverlay(parsedPrimary);
+            }
         }
     }
 
@@ -2577,6 +2838,57 @@ public partial class CharacterEditorView : UserControl
                 _suppressEditorList = false;
             }
         }
+    }
+
+    // === 復原與重做 ===
+
+    private void BtnUndo_Click(object sender, RoutedEventArgs e) => PerformUndo();
+    private void BtnRedo_Click(object sender, RoutedEventArgs e) => PerformRedo();
+
+    private void PerformUndo()
+    {
+        if (!_session.CanUndo) return;
+        CloseAllPopups();
+        StopPlayback();
+
+        var selected = GetSelectedFrameIndices();
+        int primary = GetPrimarySelectedFrameIndex();
+        EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
+
+        if (!_session.Undo(out string? err))
+        {
+            SetStatusError(err ?? "復原失敗。");
+            return;
+        }
+
+        PopulateFrameList(selected, primary);
+        UpdateSessionUiState();
+        RefreshEditTargetList(curSel);
+        RenderCurrentFrame();
+        SetStatusSuccess("已復原上一步操作。");
+    }
+
+    private void PerformRedo()
+    {
+        if (!_session.CanRedo) return;
+        CloseAllPopups();
+        StopPlayback();
+
+        var selected = GetSelectedFrameIndices();
+        int primary = GetPrimarySelectedFrameIndex();
+        EditTargetRef? curSel = (ListEditTargets.SelectedItem as EditTargetItem)?.Target;
+
+        if (!_session.Redo(out string? err))
+        {
+            SetStatusError(err ?? "重做失敗。");
+            return;
+        }
+
+        PopulateFrameList(selected, primary);
+        UpdateSessionUiState();
+        RefreshEditTargetList(curSel);
+        RenderCurrentFrame();
+        SetStatusSuccess("已重做上一步操作。");
     }
 
     // === 存檔與開輸出夾 ===
@@ -2662,7 +2974,7 @@ public partial class CharacterEditorView : UserControl
     private string? RenderCurrentFrame()
     {
         Lf2ParsedDocument? doc = _session.Document;
-        int curIdx = ListFrames.SelectedIndex;
+        int curIdx = GetPrimarySelectedFrameIndex();
         Lf2Frame? frame = _session.GetFrame(curIdx);
 
         if (doc == null || frame == null)
@@ -2729,8 +3041,8 @@ public partial class CharacterEditorView : UserControl
 
     private void RefreshOnionSkinOnly()
     {
-        var (onionBmp, onionFrame, onionScale, onionW, onionH) = ResolveOnionData(ListFrames.SelectedIndex);
-        _stage.UpdateOnionSkin(onionBmp, onionFrame, onionScale, onionW, onionH);
+        var (onionBmp, onionFrame, onionScale, onionW, onionPixelH) = ResolveOnionData(GetPrimarySelectedFrameIndex());
+        _stage.UpdateOnionSkin(onionBmp, onionFrame, onionScale, onionW, onionPixelH);
     }
 
     private (BitmapImage? Bitmap, Lf2Frame? Frame, double Scale, int PixelW, int PixelH) ResolveOnionData(int curIdx)
@@ -2754,7 +3066,7 @@ public partial class CharacterEditorView : UserControl
 
     private void RefreshExternalWeaponOverlay(Lf2Frame? overrideFrame = null)
     {
-        Lf2Frame? frame = overrideFrame ?? _session.GetFrame(ListFrames.SelectedIndex);
+        Lf2Frame? frame = overrideFrame ?? _session.GetFrame(GetPrimarySelectedFrameIndex());
         if (frame == null)
         {
             _stage.ClearExternalOverlays();
