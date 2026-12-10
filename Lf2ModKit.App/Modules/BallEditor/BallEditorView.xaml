@@ -220,7 +220,8 @@
                     <Button x:Name="BtnPlay" Content="▶ 播放" Padding="9,3" Margin="0,1,4,1"
                             ToolTip="播放目前氣功階段（空白鍵播放／暫停）" Click="BtnPlay_Click"/>
                     <Button x:Name="BtnPreviewCollision" Content="擊中預覽" Padding="8,3" Margin="0,1,0,1"
-                            ToolTip="先播放飛行影格，再自動銜接 f10 命中（若無 f10 則改接 f40 消散）播至結束"
+                            IsEnabled="False"
+                            ToolTip="僅支援 0～49 號基礎飛行道具：從 f0 飛行後自動銜接 f10 命中動畫（50 號以後的附加招式不適用）"
                             Click="BtnPreviewCollision_Click"/>
 
                     <!-- 多來源退回選擇彈窗 -->

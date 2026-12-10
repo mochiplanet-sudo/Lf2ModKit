@@ -745,6 +745,10 @@ public partial class BallEditorView : UserControl
         BtnCutFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
         BtnPasteFrames.IsEnabled = _session.Document != null && _frameClipboard.Count > 0;
         BtnDeleteFrames.IsEnabled = hasDoc && effectiveCount < totalFrames;
+        Lf2Frame? primaryFrame = _session.GetFrame(GetPrimarySelectedFrameIndex());
+        bool hasHardcodedHit = _session.Document != null &&
+            (_session.FindIndexById(10) >= 0 || _session.FindIndexById(40) >= 0 || _session.FindIndexById(20) >= 0);
+        BtnPreviewCollision.IsEnabled = primaryFrame != null && primaryFrame.Id is >= 0 and < 50 && hasHardcodedHit;
 
         if (_session.Document != null && effectiveCount > 1)
         {
@@ -1066,6 +1070,12 @@ public partial class BallEditorView : UserControl
     private void BtnPreviewCollision_Click(object sender, RoutedEventArgs e)
     {
         if (_session.Document == null) return;
+        Lf2Frame? primaryFrame = _session.GetFrame(GetPrimarySelectedFrameIndex());
+        if (primaryFrame == null || primaryFrame.Id < 0 || primaryFrame.Id >= 50)
+        {
+            SetStatusWarning("「擊中預覽」僅適用於 0～49 號基礎飛行道具影格。");
+            return;
+        }
 
         int[] priorityTargets = [10, 40, 20];
         int targetId = priorityTargets.FirstOrDefault(id => _session.FindIndexById(id) >= 0);
@@ -1092,9 +1102,15 @@ public partial class BallEditorView : UserControl
         if (cur == null) return;
 
         int startIdx = curIdx;
-        if (ChkPlaySequential.IsChecked != true || collisionTargetId.HasValue)
+        if (collisionTargetId.HasValue)
         {
-            if (!collisionTargetId.HasValue && (cur.Next is 999 or 1000))
+            int f0Idx = _session.FindIndexById(0);
+            startIdx = f0Idx >= 0 ? f0Idx : ResolveActionStartIndex(curIdx);
+            NavigateToFrameIndex(startIdx, pushHistory: false);
+        }
+        else if (ChkPlaySequential.IsChecked != true)
+        {
+            if (cur.Next is 999 or 1000)
             {
                 SetStatusWarning($"f{cur.Id} [{cur.DisplayName}] 的 next={cur.Next}，已是結尾影格，不播放。");
                 return;
@@ -1153,8 +1169,10 @@ public partial class BallEditorView : UserControl
 
     private void UpdateSimVelocityForFrame(Lf2Frame f)
     {
-        if (f.Dvx != 0) _simVelX = f.Dvx;
-        if (f.Dvy != 0) _simVelY = f.Dvy;
+        if (f.Dvx is >= 501 and <= 599) _simVelX = f.Dvx - 550;
+        else if (f.Dvx != 0) _simVelX = f.Dvx;
+
+        if (f.Dvy is >= 501 and <= 599) _simVelY = f.Dvy - 550;
 
         if (f.Dvx == 0 && f.Dvy == 0 && f.State is 3001 or 3002 or 3004 or 13)
         {
@@ -1192,10 +1210,16 @@ public partial class BallEditorView : UserControl
         if (_session.Document == null || curIdx < 0) { StopPlayback(); return; }
 
         Lf2Frame cur = _session.Document.Frames[curIdx];
-        if (ChkPlaySimulateMove.IsChecked == true && (_simVelX != 0 || _simVelY != 0))
+        if (ChkPlaySimulateMove.IsChecked == true)
         {
-            _simOffsetX += _simVelX;
-            _simOffsetY += _simVelY;
+            if (cur.Dvy is >= 501 and <= 599) _simVelY = cur.Dvy - 550;
+            else if (cur.Dvy != 0) _simVelY += cur.Dvy;
+
+            if (_simVelX != 0 || _simVelY != 0)
+            {
+                _simOffsetX += _simVelX;
+                _simOffsetY += _simVelY;
+            }
         }
 
         if (_collisionTargetFrameId.HasValue && !_collisionSwitched)
