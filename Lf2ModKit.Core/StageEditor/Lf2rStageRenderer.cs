@@ -116,7 +116,28 @@ public sealed class Lf2rStageRenderer : IDisposable
             double groundY = zMin + zSpan * (0.3 + 0.16 * (i % 4));
             double drawY = groundY + Math.Min(0, sp.Y ?? 0) * 0.25;
 
-            if (asset != null && asset.StandingPngBytes != null && asset.StandingLogicalWidth > 0 && asset.StandingLogicalHeight > 0)
+            Lf2rSpriteFrameAsset? variant = null;
+            if (sp.Id == 300 && sp.Act.HasValue && asset?.VariantFramesByAct != null)
+                asset.VariantFramesByAct.TryGetValue(sp.Act.Value, out variant);
+
+            if (variant != null && variant.LogicalWidth > 0 && variant.LogicalHeight > 0)
+            {
+                double w = variant.LogicalWidth;
+                double h = variant.LogicalHeight;
+                double cx = variant.CenterX > 0 ? variant.CenterX : w * 0.5;
+                double cy = variant.CenterY > 0 ? variant.CenterY : h * 0.9;
+
+                list.Add(new SpawnVisualLayout(
+                    i,
+                    drawX,
+                    drawY,
+                    drawX - cx,
+                    drawY - cy,
+                    w,
+                    h,
+                    isLeftAmbush));
+            }
+            else if (asset != null && asset.StandingPngBytes != null && asset.StandingLogicalWidth > 0 && asset.StandingLogicalHeight > 0)
             {
                 double w = asset.StandingLogicalWidth;
                 double h = asset.StandingLogicalHeight;

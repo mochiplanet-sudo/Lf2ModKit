@@ -30,6 +30,22 @@ public partial class StageEditorView : UserControl
         SpawnX
     }
 
+    private sealed record HostagePreset(int Act, int TargetCharId, string CharName)
+    {
+        public string ComboLabel => $"{CharName} (act: {Act})";
+    }
+
+    private static readonly HostagePreset[] HostagePresets =
+    [
+        new(0, 35, "Monk"),
+        new(10, 32, "Mark"),
+        new(20, 33, "Jack"),
+        new(30, 34, "Sorcerer"),
+        new(40, 30, "Bandit"),
+        new(50, 31, "Hunter"),
+        new(60, 36, "Jan")
+    ];
+
     private sealed record StageSnapshot(
         string SerializedText,
         int SelectedStageId,
@@ -49,6 +65,7 @@ public partial class StageEditorView : UserControl
     private readonly Dictionary<int, Lf2rObjectAsset> _objectCatalog = new();
     private readonly Dictionary<int, ImageSource?> _portraitCache = new();
     private readonly Dictionary<int, ImageSource?> _standingCache = new();
+    private readonly Dictionary<int, ImageSource?> _hostageSpriteCache = new();
     private readonly List<StageSnapshot> _undoStack = new();
     private readonly List<StageSnapshot> _redoStack = new();
 
@@ -345,6 +362,7 @@ public partial class StageEditorView : UserControl
         _objectCatalog.Clear();
         _portraitCache.Clear();
         _standingCache.Clear();
+        _hostageSpriteCache.Clear();
         _catalogItems.Clear();
 
         foreach (var item in catalog)
@@ -359,8 +377,28 @@ public partial class StageEditorView : UserControl
             _portraitCache[item.Id] = portrait;
             _standingCache[item.Id] = standing;
 
-            if (item.Type != 3 && item.Id is not (998 or 999))
+            if (item.Id == 300 && item.VariantFramesByAct != null)
+            {
+                foreach (var kv in item.VariantFramesByAct)
+                    _hostageSpriteCache[kv.Key] = ImageLoadHelper.LoadFromBytes(kv.Value.PngBytes);
+            }
+
+            if (item.Type != 3 && item.Id is not (300 or 998 or 999))
                 _catalogItems.Add(new CatalogDisplayItem(item, portrait));
+        }
+
+        if (_objectCatalog.TryGetValue(300, out var criminalAsset))
+        {
+            _portraitCache.TryGetValue(300, out var fallbackPortrait);
+            foreach (var h in HostagePresets)
+            {
+                _hostageSpriteCache.TryGetValue(h.Act, out var hostageImg);
+                _catalogItems.Add(new CatalogDisplayItem(
+                    criminalAsset,
+                    hostageImg ?? fallbackPortrait,
+                    presetAct: h.Act,
+                    customLabel: $"人質：{h.CharName}"));
+            }
         }
     }
 
@@ -399,6 +437,44 @@ public partial class StageEditorView : UserControl
     {
         try
         {
+            var saveWarnings = new List<string>();
+            foreach (var st in _doc.Stages)
+            {
+                if (st.Id >= 50) continue;
+                for (int i = 1; i < st.Phases.Count; i++)
+                {
+                    if (st.Phases[i].Bound <= st.Phases[i - 1].Bound)
+                    {
+                        saveWarnings.Add($"{st.DisplayTitle} 第 {i - 1} 與第 {i} 波推進界線相同或未遞增（{st.Phases[i - 1].Bound} → {st.Phases[i].Bound}），遊戲可能會卡死無法過關。");
+                        break;
+                    }
+                }
+            }
+
+            if (CmbStages.SelectedItem is Lf2rStageDef curStage && _currentBgDoc != null)
+            {
+                for (int i = 0; i < curStage.Phases.Count; i++)
+                {
+                    if (curStage.Phases[i].Bound > _mapWidth)
+                    {
+                        saveWarnings.Add($"{curStage.DisplayTitle} 第 {i} 波推進界線 ({curStage.Phases[i].Bound}) 大於地圖寬度 ({_mapWidth})，玩家會走不到界線。");
+                        break;
+                    }
+                }
+            }
+
+            if (saveWarnings.Count > 0)
+            {
+                var ans = MessageBox.Show(
+                    string.Join("\n", saveWarnings.Take(5)) + "\n\n確定還是要儲存嗎？",
+                    "偵測到可能卡關的設定",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+
+                if (ans != MessageBoxResult.Yes)
+                    return;
+            }
+
             string text = Lf2rStageParser.SerializeStage(_doc);
             File.WriteAllText(path, text, new UTF8Encoding(false));
 
@@ -662,6 +738,7 @@ public partial class StageEditorView : UserControl
             }
 
             TxtPhaseBound.Text = phase.Bound.ToString(CultureInfo.InvariantCulture);
+            string m = phase.Music ?? string.Empty;
             TxtPhaseMusic.Text = phase.Music ?? string.Empty;
             TxtPhaseGoto.Text = phase.WhenClearGotoPhase?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
         }
@@ -679,6 +756,7 @@ public partial class StageEditorView : UserControl
         if (TryParseInt(TxtPhaseBound.Text, out int bound))
             row.Phase.Bound = Math.Max(0, bound);
 
+        string musicRaw = TxtPhaseMusic.Text.Trim();
         row.Phase.Music = string.IsNullOrWhiteSpace(TxtPhaseMusic.Text) ? null : TxtPhaseMusic.Text.Trim();
         row.Phase.WhenClearGotoPhase = TryParseInt(TxtPhaseGoto.Text, out int g) ? g : null;
 
@@ -726,7 +804,7 @@ public partial class StageEditorView : UserControl
         string ext = System.IO.Path.GetExtension(relPath);
         if (!string.IsNullOrEmpty(ext))
             relPath = relPath[..^ext.Length];
-        relPath = relPath.Replace('\\', '/');
+            relPath = relPath.Replace('\\', '/');
 
         CommitPendingTextUndo();
         PushUndoSnapshot(CaptureSnapshot());
@@ -740,9 +818,9 @@ public partial class StageEditorView : UserControl
         CommitPendingTextUndo();
         PushUndoSnapshot(CaptureSnapshot());
 
-        int nextBound = stage.Phases.Count > 0 ? Math.Min(3000, stage.Phases[^1].Bound + 300) : 1500;
-        var phase = new Lf2rPhaseDef { Bound = nextBound };
         int insertIdx = PhaseGrid.SelectedIndex >= 0 ? PhaseGrid.SelectedIndex + 1 : stage.Phases.Count;
+        int nextBound = ComputeNextPhaseBound(stage, insertIdx);
+        var phase = new Lf2rPhaseDef { Bound = nextBound };
         stage.Phases.Insert(insertIdx, phase);
 
         RebuildPhaseRows(stage, insertIdx, null);
@@ -759,8 +837,11 @@ public partial class StageEditorView : UserControl
         CommitPendingTextUndo();
         PushUndoSnapshot(CaptureSnapshot());
 
-        stage.Phases.Insert(idx + 1, stage.Phases[idx].Clone());
-        RebuildPhaseRows(stage, idx + 1, 0);
+        int insertIdx = idx + 1;
+        var copy = stage.Phases[idx].Clone();
+        copy.Bound = ComputeNextPhaseBound(stage, insertIdx);
+        stage.Phases.Insert(insertIdx, copy);
+        RebuildPhaseRows(stage, insertIdx, 0);
         RebuildStageVisuals();
         UpdateStatusSummary();
     }
@@ -823,12 +904,26 @@ public partial class StageEditorView : UserControl
         {
             var sp = phase.Spawns[i];
             _objectCatalog.TryGetValue(sp.Id, out var asset);
-            _portraitCache.TryGetValue(sp.Id, out var portrait);
+            var portrait = GetSpawnVisualImage(sp, forMapStanding: false);
             _spawnRows.Add(new SpawnRow(i, sp, asset, portrait));
         }
 
         if (selectSpawnIdx.HasValue && selectSpawnIdx.Value >= 0 && selectSpawnIdx.Value < _spawnRows.Count)
             SpawnGrid.SelectedIndex = selectSpawnIdx.Value;
+    }
+
+    private ImageSource? GetSpawnVisualImage(Lf2rStageSpawn sp, bool forMapStanding)
+    {
+        if (sp.Id == 300 && sp.Act.HasValue &&
+            _hostageSpriteCache.TryGetValue(sp.Act.Value, out var hostageImg) && hostageImg != null)
+        {
+            return hostageImg;
+        }
+
+        if (forMapStanding)
+            return _standingCache.TryGetValue(sp.Id, out var st) ? st : null;
+
+        return _portraitCache.TryGetValue(sp.Id, out var pt) ? pt : null;
     }
 
     private void SpawnGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -861,14 +956,30 @@ public partial class StageEditorView : UserControl
         CommitPendingTextUndo();
         PushUndoSnapshot(CaptureSnapshot());
 
-        bool isItem = picked.Asset.Type is 1 or 2 or 4 or 6;
-        var newSpawn = new Lf2rStageSpawn
+        Lf2rStageSpawn newSpawn;
+        if (picked.IsHostagePreset || picked.Asset.Id == 300)
         {
-            Id = picked.Asset.Id,
-            Hp = isItem ? null : 100,
-            X = isItem ? Math.Max(100, phaseRow.Phase.Bound / 2) : null,
-            Ratio = isItem ? null : 1
-        };
+            newSpawn = new Lf2rStageSpawn
+            {
+                Id = 300,
+                Hp = 100,
+                Act = picked.PresetAct ?? 40,
+                X = Math.Max(100, phaseRow.Phase.Bound / 2),
+                Y = 0,
+                Reserve = 5
+            };
+        }
+        else
+        {
+            bool isItem = picked.Asset.Type is 1 or 2 or 4 or 6;
+            newSpawn = new Lf2rStageSpawn
+            {
+                Id = picked.Asset.Id,
+                Hp = isItem ? null : 100,
+                X = isItem ? Math.Max(100, phaseRow.Phase.Bound / 2) : null,
+                Ratio = isItem ? null : 1
+            };
+        }
 
         int insertIdx = SpawnGrid.SelectedIndex >= 0 ? SpawnGrid.SelectedIndex + 1 : phaseRow.Phase.Spawns.Count;
         phaseRow.Phase.Spawns.Insert(insertIdx, newSpawn);
@@ -1021,7 +1132,7 @@ public partial class StageEditorView : UserControl
 
         if (_dragTarget == DragTarget.BoundLine && PhaseGrid.SelectedItem is PhaseRow pRow)
         {
-            int nextBound = Math.Max(0, _dragStartValue + dx);
+            int nextBound = Math.Clamp(_dragStartValue + dx, 0, _mapWidth);
             _isUpdatingPhaseBox = true;
             pRow.Phase.Bound = nextBound;
             TxtPhaseBound.Text = nextBound.ToString(CultureInfo.InvariantCulture);
@@ -1220,7 +1331,7 @@ public partial class StageEditorView : UserControl
             var sp = phase.Spawns[item.SpawnIndex];
             bool isSelected = item.SpawnIndex == selIdx;
 
-            _standingCache.TryGetValue(sp.Id, out var standingImg);
+            var standingImg = GetSpawnVisualImage(sp, forMapStanding: true);
             if (standingImg != null)
             {
                 var img = new Image
@@ -1322,7 +1433,7 @@ public partial class StageEditorView : UserControl
                     Padding = new Thickness(4, 1, 4, 1),
                     Child = new TextBlock
                     {
-                        Text = $"{tag}{GetObjectShortName(sp.Id)}{hpInfo}{ratioInfo} ({xInfo})",
+                        Text = $"{tag}{GetSpawnDisplayName(sp)}{hpInfo}{ratioInfo} ({xInfo})",
                         FontSize = 10,
                         Foreground = Brushes.White
                     }
@@ -1334,11 +1445,79 @@ public partial class StageEditorView : UserControl
         }
     }
 
+    private int ComputeNextPhaseBound(Lf2rStageDef stage, int insertIdx)
+    {
+        if (stage.Phases.Count == 0)
+            return 1500;
+
+        int prevIdx = Math.Clamp(insertIdx - 1, 0, stage.Phases.Count - 1);
+        int prevBound = stage.Phases[prevIdx].Bound;
+
+        if (stage.Id >= 50)
+            return prevBound;
+
+        if (insertIdx > 0 && insertIdx < stage.Phases.Count)
+        {
+            int nextBound = stage.Phases[insertIdx].Bound;
+            if (nextBound - prevBound >= 2)
+                return (prevBound + nextBound) / 2;
+            return prevBound;
+        }
+
+        int softCap = Math.Min(_mapWidth, 3000);
+        if (prevBound + 300 <= softCap)
+            return prevBound + 300;
+        if (prevBound < _mapWidth)
+            return Math.Min(_mapWidth, prevBound + 200);
+
+        return prevBound;
+    }
+
+    private List<string> GetStageProgressionWarnings(Lf2rStageDef? stage)
+    {
+        var warnings = new List<string>();
+        if (stage == null)
+            return warnings;
+
+        if (stage.Id < 50)
+        {
+            for (int i = 1; i < stage.Phases.Count; i++)
+            {
+                if (stage.Phases[i].Bound <= stage.Phases[i - 1].Bound)
+                {
+                    warnings.Add($"⚠ 第 {i - 1} 與第 {i} 波推進界線相同或未遞增（{stage.Phases[i - 1].Bound} → {stage.Phases[i].Bound}），請調降前一波或調高後一波以免卡關");
+                    break;
+                }
+            }
+        }
+
+        if (_currentBgDoc != null)
+        {
+            for (int i = 0; i < stage.Phases.Count; i++)
+            {
+                if (stage.Phases[i].Bound > _mapWidth)
+                {
+                    warnings.Add($"⚠ 第 {i} 波推進界線 ({stage.Phases[i].Bound}) 大於地圖寬度 ({_mapWidth})");
+                    break;
+                }
+            }
+        }
+
+        return warnings;
+    }
+
     private void UpdateStatusSummary()
     {
         var stage = CmbStages.SelectedItem as Lf2rStageDef;
         var phase = (PhaseGrid.SelectedItem as PhaseRow)?.Phase;
         if (stage == null || phase == null) return;
+
+        var warnings = GetStageProgressionWarnings(stage);
+        if (warnings.Count > 0)
+        {
+            StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, string.Join(" ｜ ", warnings));
+            return;
+        }
 
         int loadedSprites = _objectCatalog.Values.Count(a => a.StandingPngBytes != null);
         string dirtyTag = _isDataBgOrderDirty ? "｜*_data.txt 地圖待存檔" : "";
@@ -1348,6 +1527,17 @@ public partial class StageEditorView : UserControl
 
     private string GetObjectShortName(int id)
         => _objectCatalog.TryGetValue(id, out var asset) ? asset.Name : $"id:{id}";
+    
+    private string GetSpawnDisplayName(Lf2rStageSpawn sp)
+    {
+        if (sp.Id == 300 && sp.Act.HasValue)
+        {
+            var preset = HostagePresets.FirstOrDefault(h => h.Act == sp.Act.Value);
+            if (preset != null)
+                return $"人質: {preset.CharName}";
+        }
+        return GetObjectShortName(sp.Id);
+    }
 
     #endregion
 
@@ -1373,7 +1563,6 @@ public partial class StageEditorView : UserControl
 
         var root = new StackPanel { Margin = new Thickness(14) };
 
-        // 頂部：大頭貼＋名稱＋更換按鈕
         var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
         _portraitCache.TryGetValue(chosenId, out var initPortrait);
         var portraitImg = new Image
@@ -1400,7 +1589,6 @@ public partial class StageEditorView : UserControl
 
         var lblObjTitle = new TextBlock
         {
-            Text = $"{GetObjectShortName(chosenId)} (編號: {chosenId})",
             FontSize = 14,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center
@@ -1408,7 +1596,6 @@ public partial class StageEditorView : UserControl
         headerDock.Children.Add(lblObjTitle);
         root.Children.Add(headerDock);
 
-        // 全部參數直接攤開顯示（6 列 × 2 欄）
         var paramGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
         paramGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1454,7 +1641,7 @@ public partial class StageEditorView : UserControl
         const string tipTimes = "對應參數：times\n同一列重複出現的次數（不填預設 1 次）。\n若要讓小兵在 <boss> 存活期間無限補兵，這裡需留空；場上沒有 <boss> 時可正常設定次數";
         const string tipId = "對應參數：id\n物件編號（對應 _data.txt）。\n常用特殊碼：1000=隨機主角、3000=隨機雜兵、300=人質";
         const string tipY = "對應參數：y\n出場垂直高度。填負數（例如 -500）會從天上降下來（僅對人物有效）";
-        const string tipAct = "對應參數：act\n剛出場時的動作影格編號（例如 211 一出現就跳）。\n當物件編號=300（人質）時，由這個值決定出現哪隻角色（如 0=Monk）";
+        const string tipAct = "對應參數：act\n剛出場時的動作影格編號（例如 211 一出現就跳）。\n當物件編號=300（人質）時，由這個值決定出現哪隻角色（0=Monk, 10=Mark, 20=Jack, 30=Sorcerer, 40=Bandit, 50=Hunter, 60=Jan）";
         const string tipRes = "對應參數：reserve\n人質（id:300）的復活／備用次數";
         const string tipJoin = "對應參數：join\n敵人被打倒或達成條件後加入我方隊伍時擁有的血量（設定此項才會觸發倒戈加入我方）";
         const string tipJoinRes = "對應參數：join_reserve\n加入我方時的復活次數參數；實測 LF2 / LF2R 引擎多數情況不吃此欄位，加入後通常仍只有 1 命（多命友軍請改用 id:300 人質搭 reserve）";
@@ -1485,6 +1672,74 @@ public partial class StageEditorView : UserControl
         AddField(5, 0, "行尾備註：", tipComment, txtComment);
 
         root.Children.Add(paramGrid);
+
+        // 人質專用被救角色選單（只在物件編號為 300 時顯示）
+        var hostagePanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = chosenId == 300 ? Visibility.Visible : Visibility.Collapsed
+        };
+        hostagePanel.Children.Add(new TextBlock
+        {
+            Text = "被救人質：",
+            Width = 88,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "直接選擇要被救出的人質角色，會自動對應設定出場動作 (act)"
+        });
+        var cmbHostage = new ComboBox
+        {
+            Width = 175,
+            ItemsSource = HostagePresets,
+            DisplayMemberPath = "ComboLabel"
+        };
+        hostagePanel.Children.Add(cmbHostage);
+        root.Children.Add(hostagePanel);
+
+        bool syncingHostage = false;
+        void SyncHostageFromInputs()
+        {
+            syncingHostage = true;
+            try
+            {
+                hostagePanel.Visibility = chosenId == 300 ? Visibility.Visible : Visibility.Collapsed;
+                if (chosenId == 300 && TryParseInt(txtAct.Text, out int actVal))
+                {
+                    var preset = HostagePresets.FirstOrDefault(h => h.Act == actVal);
+                    cmbHostage.SelectedItem = preset;
+                    if (preset != null)
+                    {
+                        _hostageSpriteCache.TryGetValue(preset.Act, out var hs);
+                        portraitImg.Source = hs ?? (_portraitCache.TryGetValue(300, out var p300) ? p300 : null);
+                        lblObjTitle.Text = $"人質：{preset.CharName} (編號: 300)";
+                        return;
+                    }
+                }
+
+                _portraitCache.TryGetValue(chosenId, out var p);
+                portraitImg.Source = p;
+                lblObjTitle.Text = $"{GetObjectShortName(chosenId)} (編號: {chosenId})";
+            }
+            finally
+            {
+                syncingHostage = false;
+            }
+        }
+
+        cmbHostage.SelectionChanged += (_, _) =>
+        {
+            if (syncingHostage || cmbHostage.SelectedItem is not HostagePreset preset) return;
+            txtAct.Text = preset.Act.ToString(CultureInfo.InvariantCulture);
+            SyncHostageFromInputs();
+        };
+
+        txtAct.TextChanged += (_, _) =>
+        {
+            if (!syncingHostage)
+                SyncHostageFromInputs();
+        };
+
+        SyncHostageFromInputs();
 
         // 身分選擇
         var rolePanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 12) };
@@ -1532,9 +1787,14 @@ public partial class StageEditorView : UserControl
             if (picked == null) return;
             chosenId = picked.Asset.Id;
             txtId.Text = chosenId.ToString(CultureInfo.InvariantCulture);
-            _portraitCache.TryGetValue(chosenId, out var p);
-            portraitImg.Source = p;
-            lblObjTitle.Text = $"{picked.Asset.Name} (編號: {chosenId})";
+            if (picked.IsHostagePreset)
+            {
+                txtAct.Text = picked.PresetAct!.Value.ToString(CultureInfo.InvariantCulture);
+                if (string.IsNullOrWhiteSpace(txtHp.Text)) txtHp.Text = "100";
+                if (string.IsNullOrWhiteSpace(txtY.Text)) txtY.Text = "0";
+                if (string.IsNullOrWhiteSpace(txtReserve.Text)) txtReserve.Text = "5";
+            }
+            SyncHostageFromInputs();
         };
 
         txtId.TextChanged += (_, _) =>
@@ -1542,9 +1802,7 @@ public partial class StageEditorView : UserControl
             if (TryParseInt(txtId.Text, out int newId))
             {
                 chosenId = newId;
-                _portraitCache.TryGetValue(newId, out var p);
-                portraitImg.Source = p;
-                lblObjTitle.Text = $"{GetObjectShortName(newId)} (編號: {newId})";
+                SyncHostageFromInputs();
             }
         };
 
@@ -1582,8 +1840,7 @@ public partial class StageEditorView : UserControl
         sp.Role = rbBoss.IsChecked == true ? Lf2rSpawnRole.Boss : (rbSoldier.IsChecked == true ? Lf2rSpawnRole.Soldier : Lf2rSpawnRole.Normal);
 
         _objectCatalog.TryGetValue(sp.Id, out var asset);
-        _portraitCache.TryGetValue(sp.Id, out var portrait);
-        row.UpdateAsset(asset, portrait);
+        row.UpdateAsset(asset, GetSpawnVisualImage(sp, forMapStanding: false));
 
         if (PhaseGrid.SelectedItem is PhaseRow pRow)
             pRow.NotifyAll(GetSimulatedPlayers());
@@ -1616,7 +1873,7 @@ public partial class StageEditorView : UserControl
         var rbAll = new RadioButton { Content = "全部", IsChecked = true, GroupName = "PickerFilter", Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         var rbChar = new RadioButton { Content = "角色", GroupName = "PickerFilter", Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         var rbItem = new RadioButton { Content = "道具/武器", GroupName = "PickerFilter", Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        var rbSpecial = new RadioButton { Content = "特殊(1000/3000/300)", GroupName = "PickerFilter", VerticalAlignment = VerticalAlignment.Center };
+        var rbSpecial = new RadioButton { Content = "特殊/人質(1000/3000/300)", GroupName = "PickerFilter", VerticalAlignment = VerticalAlignment.Center };
 
         topBar.Children.Add(new TextBlock { Text = "搜尋：", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
         topBar.Children.Add(txtSearch);
@@ -1657,12 +1914,12 @@ public partial class StageEditorView : UserControl
 
             foreach (var item in _catalogItems)
             {
-                if (rbChar.IsChecked == true && (item.Asset.Type != 0 || item.Asset.IsSpecialBuiltIn)) continue;
-                if (rbItem.IsChecked == true && item.Asset.Type is 0 or 3 or 5) continue;
-                if (rbSpecial.IsChecked == true && !item.Asset.IsSpecialBuiltIn && item.Asset.Id != 300) continue;
+                if (rbChar.IsChecked == true && (item.Asset.Type != 0 || item.Asset.IsSpecialBuiltIn || item.IsHostagePreset)) continue;
+                if (rbItem.IsChecked == true && (item.Asset.Type is 0 or 3 or 5 || item.IsHostagePreset)) continue;
+                if (rbSpecial.IsChecked == true && !item.Asset.IsSpecialBuiltIn && !item.IsHostagePreset && item.Asset.Id != 300) continue;
 
                 if (!string.IsNullOrEmpty(q) &&
-                    !item.Asset.Name.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                    !item.DisplayLabel.Contains(q, StringComparison.OrdinalIgnoreCase) &&
                     !item.Asset.Id.ToString(CultureInfo.InvariantCulture).Contains(q, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -1681,7 +1938,7 @@ public partial class StageEditorView : UserControl
                 cardStack.Children.Add(img);
                 cardStack.Children.Add(new TextBlock
                 {
-                    Text = $"{item.Asset.Id} {item.Asset.Name}",
+                    Text = item.IsHostagePreset ? item.DisplayLabel : $"{item.Asset.Id} {item.Asset.Name}",
                     FontSize = 11,
                     TextAlignment = TextAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1725,15 +1982,19 @@ public partial class StageEditorView : UserControl
 
     private sealed class CatalogDisplayItem
     {
-        public CatalogDisplayItem(Lf2rObjectAsset asset, ImageSource? portrait)
+        public CatalogDisplayItem(Lf2rObjectAsset asset, ImageSource? portrait, int? presetAct = null, string? customLabel = null)
         {
             Asset = asset;
             PortraitImage = portrait;
+            PresetAct = presetAct;
+            DisplayLabel = customLabel ?? asset.DisplayLabel;
         }
 
         public Lf2rObjectAsset Asset { get; }
         public ImageSource? PortraitImage { get; }
-        public string DisplayLabel => Asset.DisplayLabel;
+        public int? PresetAct { get; }
+        public bool IsHostagePreset => PresetAct.HasValue;
+        public string DisplayLabel { get; }
     }
 
     private sealed class PhaseRow : INotifyPropertyChanged
@@ -1803,9 +2064,22 @@ public partial class StageEditorView : UserControl
         public Lf2rStageSpawn Spawn { get; }
         public ImageSource? PortraitImage { get; private set; }
 
-        public string NameDisplay => _asset != null
-            ? $"{_asset.Name} ({Spawn.Id})"
-            : (string.IsNullOrWhiteSpace(Spawn.Comment) ? $"id:{Spawn.Id}" : $"{Spawn.Comment} ({Spawn.Id})");
+        public string NameDisplay
+        {
+            get
+            {
+                if (Spawn.Id == 300 && Spawn.Act.HasValue)
+                {
+                    var preset = HostagePresets.FirstOrDefault(h => h.Act == Spawn.Act.Value);
+                    if (preset != null)
+                        return $"人質: {preset.CharName} (300)";
+                }
+
+                return _asset != null
+                    ? $"{_asset.Name} ({Spawn.Id})"
+                    : (string.IsNullOrWhiteSpace(Spawn.Comment) ? $"id:{Spawn.Id}" : $"{Spawn.Comment} ({Spawn.Id})");
+            }
+        }
 
         public string RoleDisplay => Spawn.Role switch
         {

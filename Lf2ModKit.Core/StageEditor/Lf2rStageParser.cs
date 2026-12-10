@@ -481,6 +481,24 @@ public static class Lf2rStageParser
                 }
             }
 
+            Dictionary<int, Lf2rSpriteFrameAsset>? variantFrames = null;
+            if (id == 300 && spriteRoot != null)
+            {
+                int[] hostageActs = [0, 10, 20, 30, 40, 50, 60];
+                variantFrames = new Dictionary<int, Lf2rSpriteFrameAsset>();
+                foreach (int act in hostageActs)
+                {
+                    var hf = parsed.Frames.FirstOrDefault(f => f.Id == act);
+                    if (hf == null) continue;
+                    var hCrop = sheetService.CropFrame(parsed.Header, hf.Pic, spriteRoot, out _);
+                    if (hCrop == null) continue;
+
+                    int hw = hCrop.LogicalWidth > 0 ? hCrop.LogicalWidth : (int)Math.Round(hCrop.PixelWidth / Math.Max(1.0, hCrop.Scale));
+                    int hh = hCrop.LogicalHeight > 0 ? hCrop.LogicalHeight : (int)Math.Round(hCrop.PixelHeight / Math.Max(1.0, hCrop.Scale));
+                    variantFrames[act] = new Lf2rSpriteFrameAsset(hCrop.PngBytes, hw, hh, hf.CenterX, hf.CenterY);
+                }
+            }
+
             byte[]? portraitBytes = LoadPortraitBytes(text, spriteRoot) ?? standingBytes;
 
             return new Lf2rObjectAsset
@@ -494,7 +512,8 @@ public static class Lf2rStageParser
                 StandingLogicalWidth = standW,
                 StandingLogicalHeight = standH,
                 CenterX = cx,
-                CenterY = cy
+                CenterY = cy,
+                VariantFramesByAct = variantFrames
             };
         }
         catch

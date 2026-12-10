@@ -98,6 +98,13 @@ public sealed class Lf2rStageSpawn
     };
 }
 
+public sealed record Lf2rSpriteFrameAsset(
+    byte[] PngBytes,
+    int LogicalWidth,
+    int LogicalHeight,
+    int CenterX,
+    int CenterY);
+
 public sealed class Lf2rObjectAsset
 {
     public int Id { get; init; }
@@ -111,6 +118,7 @@ public sealed class Lf2rObjectAsset
     public int StandingLogicalHeight { get; init; }
     public int CenterX { get; init; }
     public int CenterY { get; init; }
+    public IReadOnlyDictionary<int, Lf2rSpriteFrameAsset>? VariantFramesByAct { get; init; }
 
     public string DisplayLabel => $"{Id} - {Name}";
 }
