@@ -1,0 +1,665 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.WeaponEditor.WeaponEditorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             xmlns:c="clr-namespace:Lf2ModKit.App.Controls"
+             Focusable="True"
+             Background="#1A1A1E"
+             Foreground="#E6E6E6"
+             AllowDrop="True"
+             PreviewDragOver="File_PreviewDragOver"
+             PreviewDrop="Main_PreviewDrop"
+             PreviewKeyDown="UserControl_PreviewKeyDown"
+             Unloaded="UserControl_Unloaded">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 最上方單行圖層與播放開關列 -->
+        <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1" CornerRadius="6"
+                Padding="8,5" Margin="0,0,0,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="ChkPlaySequential" Content="連續播全表" IsChecked="False" Margin="0,2,10,2"
+                              ToolTip="勾選後不跟隨 next，依清單順序連續播放"/>
+                    <CheckBox x:Name="ChkOnionSkin" Content="上格殘影" IsChecked="False" Margin="0,2,10,2"
+                              Checked="OnionOption_Changed" Unchecked="OnionOption_Changed"/>
+                    <CheckBox x:Name="ChkAnchorCenter" Content="對齊中心點" IsChecked="True" Margin="0,2,10,2"
+                              ToolTip="將各影格中心點對齊世界原點十字線"
+                              Checked="AnchorOption_Changed" Unchecked="AnchorOption_Changed"/>
+                    <CheckBox x:Name="ChkShowCenter" Content="中心十字" IsChecked="True" Margin="0,2,10,2"
+                              Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                    <CheckBox x:Name="ChkShowBdy" Content="受擊框(藍)" IsChecked="True" Margin="0,2,10,2"
+                              Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                    <CheckBox x:Name="ChkShowItr" Content="攻擊框(紅)" IsChecked="True" Margin="0,2,10,2"
+                              Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                    <CheckBox x:Name="ChkShowPoints" Content="握點/點位" IsChecked="True" Margin="0,2,10,2"
+                              Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                    <CheckBox x:Name="ChkShowLabels" Content="座標標籤" IsChecked="True" Margin="0,2,0,2"
+                              Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                </WrapPanel>
+
+                <Button Grid.Column="1" Content="重整圖檔快取" Padding="9,3" Margin="8,0,0,0" VerticalAlignment="Center"
+                        ToolTip="清空圖片快取並重新載入" Click="BtnReloadImages_Click"/>
+            </Grid>
+        </Border>
+
+        <!-- 下方主工作區 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="460"/>
+                <ColumnDefinition Width="5"/>
+                <ColumnDefinition Width="320" MinWidth="280"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左＋中工作區 -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- 第 1 列：道具檔案列 -->
+                <Grid Grid.Row="0" Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="道具：" VerticalAlignment="Center" Margin="0,0,6,0" FontWeight="SemiBold"/>
+                    <TextBox x:Name="TxtFilePath" Grid.Column="1" IsReadOnly="True" Text="尚未載入道具 .txt（可拖曳開啟）"
+                             VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                    <Border Grid.Column="2" Background="#2C2C34" BorderBrush="#44444E" BorderThickness="1" CornerRadius="4"
+                            Padding="7,2" Margin="0,0,6,0" VerticalAlignment="Center"
+                            ToolTip="由 _data.txt 或影格 state 辨識的道具類型">
+                        <TextBlock x:Name="TxtWeaponTypeBadge" Text="類型: —" FontFamily="Consolas" FontSize="11.5" Foreground="#FFD740"/>
+                    </Border>
+                    <Button Grid.Column="3" Content="開啟..." Padding="9,4" Margin="0,0,5,0" Click="BtnOpenTxt_Click"/>
+                    <Button Grid.Column="4" Content="重載" Padding="9,4" Margin="0,0,5,0" ToolTip="從硬碟重新讀取目前檔案" Click="BtnReloadTxt_Click"/>
+                    <Button Grid.Column="5" Content="圖目錄" Padding="9,4" ToolTip="手動指定 _res_pngs 或 sprite 根目錄" Click="BtnOpenRoot_Click"/>
+                </Grid>
+
+                <!-- 第 2 列：左上角預設收合的全檔設定、耐久、音效與 <wsl> 強度表 -->
+                <Expander Grid.Row="1" Header="全檔耐久、音效與揮砍強度表 (&lt;bmp&gt; / &lt;wsl&gt;)" Foreground="#C8C8D2"
+                          IsExpanded="False" Margin="0,0,0,6">
+                    <Border Background="#222226" BorderBrush="#333337" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,4,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- 左半：基本與耐久 -->
+                                <StackPanel Grid.Column="0">
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="38"/>
+                                            <ColumnDefinition Width="52"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="道具名稱" VerticalAlignment="Center" ToolTip="name"/>
+                                        <TextBox x:Name="TxtHeaderName" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: name" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="倍率" VerticalAlignment="Center" ToolTip="resized"/>
+                                        <TextBox x:Name="TxtHeaderResized" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: resized" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                    </Grid>
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="48"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="預設中心X" VerticalAlignment="Center" ToolTip="default_centerx"/>
+                                        <TextBox x:Name="TxtHeaderDefaultCx" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: default_centerx" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="中心Y" VerticalAlignment="Center" ToolTip="default_centery"/>
+                                        <TextBox x:Name="TxtHeaderDefaultCy" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: default_centery" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                    </Grid>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="耐久度" VerticalAlignment="Center" ToolTip="weapon_hp（歸零即損壞）"/>
+                                        <TextBox x:Name="TxtHeaderWeaponHp" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: weapon_hp" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="落地扣血" VerticalAlignment="Center" ToolTip="weapon_drop_hurt"/>
+                                        <TextBox x:Name="TxtHeaderDropHurt" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: weapon_drop_hurt" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- 右半：三組音效 -->
+                                <StackPanel Grid.Column="2">
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="打擊音效" VerticalAlignment="Center" ToolTip="weapon_hit_sound"/>
+                                        <TextBox x:Name="TxtHeaderHitSound" Grid.Column="1" MinWidth="0" Margin="0,0,4,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: weapon_hit_sound" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                        <Button Grid.Column="2" Content="選檔" Padding="7,2" Click="BtnBrowseHeaderHitSound_Click"/>
+                                    </Grid>
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="落地音效" VerticalAlignment="Center" ToolTip="weapon_drop_sound"/>
+                                        <TextBox x:Name="TxtHeaderDropSound" Grid.Column="1" MinWidth="0" Margin="0,0,4,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: weapon_drop_sound" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                        <Button Grid.Column="2" Content="選檔" Padding="7,2" Click="BtnBrowseHeaderDropSound_Click"/>
+                                    </Grid>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="64"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="損壞音效" VerticalAlignment="Center" ToolTip="weapon_broken_sound"/>
+                                        <TextBox x:Name="TxtHeaderBrokenSound" Grid.Column="1" MinWidth="0" Margin="0,0,4,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: weapon_broken_sound" KeyDown="HeaderField_KeyDown" LostFocus="HeaderField_Commit"/>
+                                        <Button Grid.Column="2" Content="選檔" Padding="7,2" Click="BtnBrowseHeaderBrokenSound_Click"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- <wsl> 揮砍強度表 -->
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="揮砍攻擊強度表 (&lt;wsl&gt;)" FontWeight="SemiBold" FontSize="11.5"
+                                           Foreground="#A8E6CF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock x:Name="TxtWslHint" Grid.Column="1" Text="未載入" VerticalAlignment="Center"
+                                           Foreground="#A6A6B0" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+
+                            <DataGrid x:Name="GridWsl" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                      CanUserSortColumns="False" HeadersVisibility="Column" SelectionMode="Single"
+                                      MaxHeight="132" Visibility="Collapsed"
+                                      CellEditEnding="GridWsl_CellEditEnding">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="號" Binding="{Binding EntryId}" IsReadOnly="True" Width="34"/>
+                                    <DataGridTextColumn Header="動作" Binding="{Binding Label, UpdateSourceTrigger=LostFocus}" Width="58"/>
+                                    <DataGridTextColumn Header="傷害" Binding="{Binding Injury, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="倒地" Binding="{Binding Fall, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="破防" Binding="{Binding Bdefend, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="擊飛X" Binding="{Binding Dvx, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="擊飛Y" Binding="{Binding Dvy, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="冷卻" Binding="{Binding Vrest, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="間隔" Binding="{Binding Arest, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                    <DataGridTextColumn Header="特效" Binding="{Binding Effect, UpdateSourceTrigger=LostFocus}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </Border>
+                </Expander>
+
+                <!-- 第 3 列：跳轉、退回、Next 與播放 -->
+                <WrapPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                    <TextBox x:Name="TxtJumpId" Width="54" Margin="0,1,4,1" b:TextBoxBehavior.SelectAllOnFocus="True"
+                             ToolTip="輸入影格編號按 Enter 跳轉" KeyDown="TxtJumpId_KeyDown"/>
+                    <Button Content="跳轉" Padding="8,3" Margin="0,1,8,1" Click="BtnJump_Click"/>
+                    <Button x:Name="BtnNavBack" Content="◀ 退回" Padding="8,3" Margin="0,1,4,1"
+                            IsEnabled="False" ToolTip="依瀏覽歷史或文件來源反查退回上一格" Click="BtnNavBack_Click"/>
+                    <Button x:Name="BtnFollowNext" Content="Next ▶" Padding="8,3" Margin="0,1,4,1"
+                            ToolTip="依本影格的 next 欄位跳轉（遇到 999 會停在原地提示結尾）" Click="BtnFollowNext_Click"/>
+                    <Button x:Name="BtnPlay" Content="▶ 播放" Padding="9,3" Margin="0,1,0,1"
+                            ToolTip="播放目前動作（空白鍵播放／暫停；在 on_hand 影格會依序連播各揮砍握姿）"
+                            Click="BtnPlay_Click"/>
+
+                    <Popup x:Name="PopupIncomingSources" PlacementTarget="{Binding ElementName=BtnNavBack}"
+                           Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="#26262C" BorderBrush="#569CD6" BorderThickness="1" CornerRadius="5" Padding="8" MaxWidth="310">
+                            <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="PanelIncomingSources"/>
+                            </ScrollViewer>
+                        </Border>
+                    </Popup>
+                </WrapPanel>
+
+                <!-- 第 4 列：影格清單 ＋ 畫布舞台 -->
+                <Grid Grid.Row="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="214" MinWidth="172"/>
+                        <ColumnDefinition Width="5"/>
+                        <ColumnDefinition Width="*" MinWidth="250"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.Column="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <ListBox x:Name="ListFrames" Grid.Row="0"
+                                 SelectionMode="Extended"
+                                 Background="#161619" Foreground="#E6E6E6" BorderBrush="#333337" BorderThickness="1"
+                                 FontFamily="Consolas" FontSize="12"
+                                 SelectionChanged="ListFrames_SelectionChanged"/>
+
+                        <UniformGrid Grid.Row="1" Columns="4" Margin="0,6,0,0">
+                            <Button x:Name="BtnCopyFrames" Content="複製" Padding="2,4" Margin="0,0,3,0" IsEnabled="False"
+                                    ToolTip="複製選取影格 (Ctrl+C)" Click="BtnCopyFrames_Click"/>
+                            <Button x:Name="BtnCutFrames" Content="剪下" Padding="2,4" Margin="0,0,3,0" IsEnabled="False"
+                                    ToolTip="剪下選取影格並保留原編號搬移 (Ctrl+X)" Click="BtnCutFrames_Click"/>
+                            <Button x:Name="BtnPasteFrames" Content="貼上" Padding="2,4" Margin="0,0,3,0" IsEnabled="False"
+                                    ToolTip="貼上到目前選取影格後方 (Ctrl+V)" Click="BtnPasteFrames_Click"/>
+                            <Button x:Name="BtnDeleteFrames" Content="刪除" Padding="2,4" IsEnabled="False"
+                                    ToolTip="刪除選取影格 (Delete)" Click="BtnDeleteFrames_Click"/>
+                        </UniformGrid>
+                    </Grid>
+
+                    <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="#2D2D32"/>
+
+                    <Border Grid.Column="2" Background="#121215" BorderBrush="#333337" BorderThickness="1" CornerRadius="6" Padding="2">
+                        <Grid>
+                            <c:ZoomPanViewport x:Name="Viewport"
+                                               UseCheckerBackground="False"
+                                               ShowBackgroundToggle="True"
+                                               AllowLeftButtonPan="True"
+                                               EmptyText="請開啟或拖入道具設定檔 (.txt)"
+                                               InteractionHint="滾輪縮放 / 空白處左鍵平移 / 拖曳框線與握點">
+                                <c:ZoomPanViewport.ToolbarExtraContent>
+                                    <Button Content="全框" Padding="8,2" Margin="4,0,0,0"
+                                            ToolTip="自動縮放至包含所有判定框" Click="BtnFitAll_Click"/>
+                                </c:ZoomPanViewport.ToolbarExtraContent>
+                            </c:ZoomPanViewport>
+
+                            <Border IsHitTestVisible="False"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,58,8,0"
+                                    Background="#B816161C" BorderBrush="#3A3A44" BorderThickness="1"
+                                    CornerRadius="4" Padding="7,2">
+                                <TextBlock x:Name="TxtCursorCoord" Text="游標: —"
+                                           FontFamily="Consolas" FontSize="11.5" Foreground="#A8E6CF"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- 第 5 列：底部狀態列 ＋ 開輸出夾 -->
+                <Grid Grid.Row="4" Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="StatusBanner" Grid.Column="0" CornerRadius="4" Padding="8,6" Visibility="Collapsed">
+                        <TextBlock x:Name="TxtStatus" TextWrapping="Wrap"/>
+                    </Border>
+                    <Button x:Name="BtnOpenOutputFolder" Grid.Column="1" Content="開輸出夾" Padding="10,6" Margin="8,0,0,0"
+                            IsEnabled="False" VerticalAlignment="Center" Click="BtnOpenOutputFolder_Click"/>
+                </Grid>
+            </Grid>
+
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="#2D2D32"/>
+
+            <!-- 右欄：影格與元素屬性 -->
+            <Border Grid.Column="2" Background="#222226" BorderBrush="#333337" BorderThickness="1" CornerRadius="6" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="影格與元素屬性" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,4"/>
+
+                    <!-- 多選直接編輯提示條 -->
+                    <Border x:Name="BannerMultiSelect" Grid.Row="1" Background="#2D2818" BorderBrush="#8A6D20"
+                            BorderThickness="1" CornerRadius="4" Padding="7,4" Margin="0,0,0,6" Visibility="Collapsed">
+                        <TextBlock x:Name="TxtMultiSelectHint" Foreground="#FFD740" FontSize="11" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <!-- 畫布互動模式 -->
+                    <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,4">
+                        <Button x:Name="BtnModeSelect" Content="選取/拖拉" Padding="8,3" Margin="0,2,4,2" Click="BtnModeSelect_Click"/>
+                        <Button x:Name="BtnModeDrawBdy" Content="手拉受擊框" Padding="8,3" Margin="0,2,4,2" Click="BtnModeDrawBdy_Click"/>
+                        <Button x:Name="BtnModeDrawItr" Content="手拉攻擊框" Padding="8,3" Margin="0,2,0,2" Click="BtnModeDrawItr_Click"/>
+                    </WrapPanel>
+
+                    <!-- 新增 / 編輯元件 -->
+                    <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,6">
+                        <Button Content="＋受擊框" Padding="7,3" Margin="0,2,4,2" ToolTip="新增預設 bdy" Click="BtnAddBdy_Click"/>
+                        <Button Content="＋攻擊框" Padding="7,3" Margin="0,2,4,2" ToolTip="新增預設 itr" Click="BtnAddItr_Click"/>
+                        <Button Content="＋握點" Padding="7,3" Margin="0,2,4,2" ToolTip="新增手持握點 wpoint (kind: 2)" Click="BtnAddWpoint_Click"/>
+                        <Button x:Name="BtnDuplicateTarget" Content="複製" Padding="7,3" Margin="0,2,4,2" IsEnabled="False" Click="BtnDuplicateTarget_Click"/>
+                        <Button x:Name="BtnMirrorTarget" Content="鏡像" Padding="7,3" Margin="0,2,4,2" IsEnabled="False" Click="BtnMirrorTarget_Click"/>
+                        <Button x:Name="BtnDeleteTarget" Content="刪除" Padding="7,3" Margin="0,2,0,2" IsEnabled="False" Click="BtnDeleteTarget_Click"/>
+                    </WrapPanel>
+
+                    <!-- 本影格元件清單 -->
+                    <ListBox x:Name="ListEditTargets" Grid.Row="4" Height="124" Margin="0,0,0,8"
+                             Background="#161619" Foreground="#E6E6E6" BorderBrush="#333337" BorderThickness="1"
+                             FontFamily="Consolas" FontSize="11.5"
+                             SelectionChanged="ListEditTargets_SelectionChanged"/>
+
+                    <!-- 屬性編輯捲動區 -->
+                    <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,4,0">
+                            <!-- A. 影格參數（只留道具真正用到的欄位） -->
+                            <StackPanel x:Name="PanelFrameProps" Visibility="Collapsed">
+                                <TextBlock Text="影格基本參數" FontWeight="SemiBold" Foreground="#569CD6" Margin="0,0,0,6"/>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="動作名稱" VerticalAlignment="Center" ToolTip="影格階段名稱（空白預設為 -）"/>
+                                    <TextBox x:Name="TxtFrameName" Grid.Column="1" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="圖片編號" VerticalAlignment="Center" ToolTip="pic"/>
+                                    <TextBox x:Name="TxtFramePic" Grid.Column="1" MinWidth="0" Margin="0,0,4,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: pic" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                    <Button Grid.Column="2" Content="挑圖..." Padding="8,2" Click="BtnPickPic_Click"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="道具狀態" VerticalAlignment="Center"
+                                               ToolTip="state: 1000空中 / 1001手持 / 1002投擲 / 1003落地 / 1004地面 / 2000重飛 / 2001重舉 / 2004重地"/>
+                                    <TextBox x:Name="TxtFrameState" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: state" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="狀態註解" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtStateHint" Grid.Column="3" Text="—" VerticalAlignment="Center"
+                                               Foreground="#A6A6B0" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="停留時間" VerticalAlignment="Center" ToolTip="wait"/>
+                                    <TextBox x:Name="TxtFrameWait" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: wait" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="下個影格" VerticalAlignment="Center" ToolTip="next (999=結束/落地)"/>
+                                    <TextBox x:Name="TxtFrameNext" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: next" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="中心橫軸" VerticalAlignment="Center" ToolTip="centerx"/>
+                                    <TextBox x:Name="TxtFrameCx" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: centerx" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="中心縱軸" VerticalAlignment="Center" ToolTip="centery"/>
+                                    <TextBox x:Name="TxtFrameCy" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: centery" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                </Grid>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="音效路徑" VerticalAlignment="Center" ToolTip="sound"/>
+                                    <TextBox x:Name="TxtFrameSound" Grid.Column="1" MinWidth="0" Margin="0,0,4,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: sound" KeyDown="FrameField_KeyDown" LostFocus="FrameField_Commit"/>
+                                    <Button Grid.Column="2" Content="選取..." Padding="8,2" Click="BtnBrowseSound_Click"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- B. 中心點參數 -->
+                            <StackPanel x:Name="PanelCenterProps" Visibility="Collapsed">
+                                <TextBlock Text="中心點參數" FontWeight="SemiBold" Foreground="#69F0AE" Margin="0,0,0,6"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="中心橫軸" VerticalAlignment="Center" ToolTip="centerx"/>
+                                    <TextBox x:Name="TxtCenterX" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="CenterField_KeyDown" LostFocus="CenterField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="中心縱軸" VerticalAlignment="Center" ToolTip="centery"/>
+                                    <TextBox x:Name="TxtCenterY" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="CenterField_KeyDown" LostFocus="CenterField_Commit"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- C. 受擊框 / 攻擊框參數 -->
+                            <StackPanel x:Name="PanelBoxProps" Visibility="Collapsed">
+                                <TextBlock x:Name="TxtBoxPanelTitle" Text="判定框參數" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                                <Border x:Name="BannerItrKind5Hint" Background="#2D2818" BorderBrush="#8A6D20"
+                                        BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="0,0,0,6" Visibility="Collapsed">
+                                    <TextBlock Text="kind 5 只決定持武攻擊範圍，揮砍傷害／破防／特效請在左上角 &lt;wsl&gt; 強度表調整。"
+                                               Foreground="#FFD740" FontSize="11" TextWrapping="Wrap"/>
+                                </Border>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="橫座標" VerticalAlignment="Center" ToolTip="x（支援小數）"/>
+                                    <TextBox x:Name="TxtBoxX" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="縱座標" VerticalAlignment="Center" ToolTip="y（支援小數）"/>
+                                    <TextBox x:Name="TxtBoxY" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="寬度" VerticalAlignment="Center" ToolTip="w（支援小數）"/>
+                                    <TextBox x:Name="TxtBoxW" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="高度" VerticalAlignment="Center" ToolTip="h（支援小數）"/>
+                                    <TextBox x:Name="TxtBoxH" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="類型" VerticalAlignment="Center"
+                                               ToolTip="kind（5=持武揮砍範圍、0=投擲／砸地攻擊、14=重物地面障礙框）"/>
+                                    <TextBox x:Name="TxtBoxKind" Grid.Column="1" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: kind" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                </Grid>
+
+                                <StackPanel x:Name="PanelItrExtraProps" Visibility="Collapsed">
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="傷害值" VerticalAlignment="Center" ToolTip="injury"/>
+                                        <TextBox x:Name="TxtItrInjury" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: injury（kind 5 時通常寫 789，實機吃 &lt;wsl&gt;）"
+                                                 KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="倒地值" VerticalAlignment="Center" ToolTip="fall"/>
+                                        <TextBox x:Name="TxtItrFall" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: fall" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="破防值" VerticalAlignment="Center" ToolTip="bdefend"/>
+                                        <TextBox x:Name="TxtItrBdefend" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: bdefend" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="特效" VerticalAlignment="Center" ToolTip="effect（對 kind 0 投擲有效）"/>
+                                        <TextBox x:Name="TxtItrEffect" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: effect（0=拳 / 1=銳利 / 2=火 / 3=冰 / 20=燒傷）"
+                                                 KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="擊飛 X" VerticalAlignment="Center" ToolTip="dvx"/>
+                                        <TextBox x:Name="TxtItrDvx" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: dvx" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="擊飛 Y" VerticalAlignment="Center" ToolTip="dvy"/>
+                                        <TextBox x:Name="TxtItrDvy" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: dvy" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="單體冷卻" VerticalAlignment="Center" ToolTip="vrest"/>
+                                        <TextBox x:Name="TxtItrVrest" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: vrest" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                        <TextBlock Grid.Column="2" Text="攻擊間隔" VerticalAlignment="Center" ToolTip="arest"/>
+                                        <TextBox x:Name="TxtItrArest" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: arest" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    </Grid>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="56"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="景深寬" VerticalAlignment="Center" ToolTip="zwidth（Z軸判定厚度，預設約 12~15）"/>
+                                        <TextBox x:Name="TxtItrZwidth" Grid.Column="1" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: zwidth" KeyDown="BoxField_KeyDown" LostFocus="BoxField_Commit"/>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- D. 握點參數 -->
+                            <StackPanel x:Name="PanelPointProps" Visibility="Collapsed">
+                                <TextBlock x:Name="TxtPointPanelTitle" Text="點位參數" FontWeight="SemiBold" Foreground="#FFD740" Margin="0,0,0,6"/>
+
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="橫座標" VerticalAlignment="Center" ToolTip="x"/>
+                                    <TextBox x:Name="TxtPointX" Grid.Column="1" MinWidth="0" Margin="0,0,6,0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="PointField_KeyDown" LostFocus="PointField_Commit"/>
+                                    <TextBlock Grid.Column="2" Text="縱座標" VerticalAlignment="Center" ToolTip="y"/>
+                                    <TextBox x:Name="TxtPointY" Grid.Column="3" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             KeyDown="PointField_KeyDown" LostFocus="PointField_Commit"/>
+                                </Grid>
+
+                                <Grid x:Name="PanelPointKindRow" Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="類型" VerticalAlignment="Center" ToolTip="kind（武器握點通常為 2）"/>
+                                    <TextBox x:Name="TxtPointKind" Grid.Column="1" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="原始參數: kind" KeyDown="PointField_KeyDown" LostFocus="PointField_Commit"/>
+                                </Grid>
+
+                                <StackPanel x:Name="PanelWpointExtra" Visibility="Collapsed">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="68"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="角色動作" VerticalAlignment="Center" ToolTip="weaponact（重物 f10 常寫 35；一般輕武可留空）"/>
+                                        <TextBox x:Name="TxtWpointAct" Grid.Column="1" MinWidth="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="原始參數: weaponact（留空表示不寫出）" KeyDown="PointField_KeyDown" LostFocus="PointField_Commit"/>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 右欄底部固定列 -->
+                    <Grid Grid.Row="6" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="BtnUndo" Grid.Column="0" Content="復原" Padding="9,4" Margin="0,0,4,0" IsEnabled="False"
+                                ToolTip="Ctrl+Z" Click="BtnUndo_Click"/>
+                        <Button x:Name="BtnRedo" Grid.Column="1" Content="重做" Padding="9,4" IsEnabled="False"
+                                ToolTip="Ctrl+Y" Click="BtnRedo_Click"/>
+                        <Button x:Name="BtnSaveTxt" Grid.Column="3" Content="儲存 .txt" Padding="10,4" Margin="0,0,5,0"
+                                ToolTip="儲存至目前檔案 (Ctrl+S)" Click="BtnSaveTxt_Click"/>
+                        <Button x:Name="BtnSaveAsTxt" Grid.Column="4" Content="另存..." Padding="9,4" Click="BtnSaveAsTxt_Click"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -905,6 +905,44 @@ public sealed class FrameEditSession
         }
     }
 
+    public bool CommitRawTextMutation(
+        string updatedRawText,
+        bool pushUndo,
+        out string? errorMessage)
+    {
+        errorMessage = null;
+        if (Document == null || CurrentRawText == null)
+        {
+            errorMessage = "尚未載入檔案。";
+            return false;
+        }
+
+        try
+        {
+            Lf2ParsedDocument parsed = Lf2DataParser.Parse(updatedRawText);
+            if (parsed.Frames.Count == 0)
+            {
+                errorMessage = "更新後未解析到任何影格，已取消套用。";
+                return false;
+            }
+
+            if (pushUndo)
+            {
+                PushUndoSnapshot();
+            }
+
+            CurrentRawText = updatedRawText;
+            Document = parsed;
+            RebuildFrameIndex();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"文字局部更新失敗：{ex.Message}";
+            return false;
+        }
+    }
+
     public bool Undo(out string? errorMessage)
     {
         errorMessage = null;
