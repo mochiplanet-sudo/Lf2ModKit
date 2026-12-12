@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="LF2 ModKit" Width="1100" Height="720"
         Background="#181818"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        Icon="app.ico">
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="220"/>
