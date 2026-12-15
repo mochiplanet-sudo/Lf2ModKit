@@ -309,3 +309,11 @@ public sealed record ModExportResult(
     int RetainedSharedFileCount,
     IReadOnlyList<string> RetainedSharedNotes
 );
+
+public sealed record ModSpriteAnimFrame(
+    int FrameId,
+    int WaitTicks,
+    int PixelWidth,
+    int PixelHeight,
+    byte[] BgraPremulPixels
+);

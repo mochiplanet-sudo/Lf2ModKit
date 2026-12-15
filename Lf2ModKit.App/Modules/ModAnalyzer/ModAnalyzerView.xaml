@@ -200,6 +200,8 @@
                                         Padding="6"
                                         Cursor="Hand"
                                         ToolTip="{Binding FullTooltip}"
+                                        MouseEnter="CatalogCard_MouseEnter"
+                                        MouseLeave="CatalogCard_MouseLeave"
                                         MouseLeftButtonUp="CatalogCard_MouseLeftButtonUp">
                                     <Grid>
                                         <Grid.RowDefinitions>

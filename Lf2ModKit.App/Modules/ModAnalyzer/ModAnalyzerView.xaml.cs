@@ -14,6 +14,7 @@ using System.Windows.Threading;
 using Lf2ModKit.App.Common;
 using Lf2ModKit.Core.ModAnalyzer;
 using Microsoft.Win32;
+using System.Threading;
 
 namespace Lf2ModKit.App.Modules.ModAnalyzer;
 
@@ -59,6 +60,7 @@ public partial class ModAnalyzerView : UserControl
 
     private readonly CanvasPanZoomController _objGraphPanZoom;
     private readonly CanvasPanZoomController _fileGraphPanZoom;
+    private readonly HoverAnimController _hoverAnimator;
     private readonly CanvasPanZoomController _renameGraphPanZoom;
     private ModRenamePlan? _currentRenamePlan;
     private string? _expandedRenameGroupKey;
@@ -87,6 +89,7 @@ public partial class ModAnalyzerView : UserControl
         _objGraphPanZoom = new CanvasPanZoomController(ObjGraphViewport, ObjGraphCanvas);
         _fileGraphPanZoom = new CanvasPanZoomController(FileGraphViewport, FileGraphCanvas);
         _renameGraphPanZoom = new CanvasPanZoomController(RenameGraphViewport, RenameGraphCanvas);
+        _hoverAnimator = new HoverAnimController(Dispatcher);
 
         _isInitialized = true;
         SwitchPage(ViewPage.Welcome, pushHistory: false);
@@ -95,6 +98,7 @@ public partial class ModAnalyzerView : UserControl
         {
             _catalogSearchDebounce.Cancel();
             _auditSearchDebounce.Cancel();
+            _hoverAnimator.StopAll();
         };
     }
 
@@ -157,6 +161,7 @@ public partial class ModAnalyzerView : UserControl
     private void ApplyReport(ModScanReport report, ViewPage targetPage, int? targetObjId, string? targetAssetPath)
     {
         _report = report;
+        _hoverAnimator.ClearCache();
 
         if (!report.IsValid)
         {
@@ -217,6 +222,7 @@ public partial class ModAnalyzerView : UserControl
 
     private void SwitchPage(ViewPage page, bool pushHistory)
     {
+        _hoverAnimator.StopAll();
         if (pushHistory && _currentPage != ViewPage.Welcome)
         {
             _navHistory.Push(new NavHistoryEntry(
@@ -359,6 +365,29 @@ public partial class ModAnalyzerView : UserControl
         e.Handled = true;
         if (sender is FrameworkElement { DataContext: CatalogCardVm card })
             ShowIssuesOverlay(card.Summary);
+    }
+
+    private void CatalogCard_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: CatalogCardVm card })
+            return;
+
+        // 角色維持頭像／站立不動；氣功與道具等非角色物件懸停時播放動作序列
+        if (card.Summary.TypeCode == 0 || !card.Summary.FileExists || string.IsNullOrWhiteSpace(card.Summary.ResolvedTxtPath))
+            return;
+
+        _hoverAnimator.RequestPlay(
+            targetKey: card,
+            txtPath: card.Summary.ResolvedTxtPath,
+            actionId: null,
+            applyFrame: img => card.SetActiveThumbnail(img),
+            restoreStatic: () => card.ResetThumbnail());
+    }
+
+    private void CatalogCard_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CatalogCardVm card })
+            _hoverAnimator.StopIfTarget(card);
     }
 
     // === 2. 物件關聯節點圖（畫布渲染） ===
@@ -527,7 +556,9 @@ public partial class ModAnalyzerView : UserControl
                     width: sideNodeW,
                     height: sideNodeH,
                     tooltip: $"{inc.SourceFileName}\n{inc.Detail}",
-                    onClick: callerObj != null ? () => OpenObjectGraph(callerObj, pushHistory: true) : null);
+                    onClick: callerObj != null ? () => OpenObjectGraph(callerObj, pushHistory: true) : null,
+                    animTxtPath: callerObj is { TypeCode: not 0, FileExists: true } ? callerObj.ResolvedTxtPath : null,
+                    animActionId: null);
 
                 Canvas.SetLeft(card, x);
                 Canvas.SetTop(card, y);
@@ -569,7 +600,9 @@ public partial class ModAnalyzerView : UserControl
                     width: sideNodeW,
                     height: sideNodeH,
                     tooltip: targetObj != null ? $"{targetObj.DataFileStem}.txt（點擊進入）" : "找不到此 OID 物件",
-                    onClick: targetObj != null ? () => OpenObjectGraph(targetObj, pushHistory: true) : null);
+                    onClick: targetObj != null ? () => OpenObjectGraph(targetObj, pushHistory: true) : null,
+                    animTxtPath: targetObj is { FileExists: true } ? targetObj.ResolvedTxtPath : null,
+                    animActionId: item.Node.ActionFrameId);
 
                 Canvas.SetLeft(card, x);
                 Canvas.SetTop(card, y);
@@ -742,11 +775,13 @@ public partial class ModAnalyzerView : UserControl
             Padding = new Thickness(2),
             VerticalAlignment = VerticalAlignment.Center
         };
-        thumbBox.Child = new Image
+        var mainStaticThumb = _thumbByObjectId.GetValueOrDefault(obj.Id);
+        var mainImg = new Image
         {
-            Source = _thumbByObjectId.GetValueOrDefault(obj.Id),
+            Source = mainStaticThumb,
             Stretch = Stretch.Uniform
         };
+        thumbBox.Child = mainImg;
         Grid.SetColumn(thumbBox, 0);
         grid.Children.Add(thumbBox);
 
@@ -816,6 +851,16 @@ public partial class ModAnalyzerView : UserControl
             ToolTip = obj.FileRef
         };
 
+        if (obj.TypeCode != 0 && obj.FileExists && !string.IsNullOrWhiteSpace(obj.ResolvedTxtPath))
+        {
+            string txtPath = obj.ResolvedTxtPath;
+            card.MouseEnter += (_, _) => _hoverAnimator.RequestPlay(
+                card, txtPath, null,
+                frame => mainImg.Source = frame,
+                () => mainImg.Source = mainStaticThumb);
+            card.MouseLeave += (_, _) => _hoverAnimator.StopIfTarget(card);
+        }
+
         Canvas.SetLeft(card, x);
         Canvas.SetTop(card, y);
         return card;
@@ -830,9 +875,12 @@ public partial class ModAnalyzerView : UserControl
         double width,
         double height,
         string tooltip,
-        Action? onClick)
+        Action? onClick,
+        string? animTxtPath = null,
+        int? animActionId = null)
     {
         var grid = new Grid();
+        Image? thumbImg = null;
         if (thumb != null)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
@@ -847,7 +895,8 @@ public partial class ModAnalyzerView : UserControl
                 Padding = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            thumbBox.Child = new Image { Source = thumb, Stretch = Stretch.Uniform };
+            thumbImg = new Image { Source = thumb, Stretch = Stretch.Uniform };
+            thumbBox.Child = thumbImg;
             Grid.SetColumn(thumbBox, 0);
             grid.Children.Add(thumbBox);
         }
@@ -902,6 +951,20 @@ public partial class ModAnalyzerView : UserControl
                 ev.Handled = true;
                 onClick();
             };
+        }
+
+        if (thumbImg != null && !string.IsNullOrWhiteSpace(animTxtPath))
+        {
+            BitmapImage? staticRef = thumb;
+            Image imgRef = thumbImg;
+            string txtRef = animTxtPath;
+            int? actRef = animActionId;
+
+            card.MouseEnter += (_, _) => _hoverAnimator.RequestPlay(
+                card, txtRef, actRef,
+                frame => imgRef.Source = frame,
+                () => imgRef.Source = staticRef);
+            card.MouseLeave += (_, _) => _hoverAnimator.StopIfTarget(card);
         }
 
         return card;
@@ -1923,11 +1986,13 @@ public partial class ModAnalyzerView : UserControl
 
     private sealed class CatalogCardVm : INotifyPropertyChanged
     {
+        private readonly BitmapImage? _staticThumbnail;
+        private ImageSource? _activeThumbnail;
         private bool _isSelected;
         private bool _isMultiSelectMode;
 
         public ModObjectSummary Summary { get; }
-        public BitmapImage? Thumbnail { get; }
+        public ImageSource? Thumbnail => _activeThumbnail;
         public string ObjectName => Summary.ObjectName;
         public string Subtitle => $"[{Summary.Id}] {Summary.DataFileStem}";
         public string FullTooltip => $"{Summary.TypeLabel}｜{Summary.FileRef}\n影格：{Summary.FrameCount}｜錯誤：{Summary.ErrorCount}｜警告：{Summary.WarningCount}｜名稱不符：{Summary.NameMismatchCount}";
@@ -1966,8 +2031,22 @@ public partial class ModAnalyzerView : UserControl
         public CatalogCardVm(ModObjectSummary summary, BitmapImage? thumbnail, bool multiSelect)
         {
             Summary = summary;
-            Thumbnail = thumbnail;
+            _staticThumbnail = thumbnail;
+            _activeThumbnail = thumbnail;
             _isMultiSelectMode = multiSelect;
+        }
+
+        public void SetActiveThumbnail(ImageSource? frame)
+        {
+            _activeThumbnail = frame ?? _staticThumbnail;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail)));
+        }
+
+        public void ResetThumbnail()
+        {
+            if (ReferenceEquals(_activeThumbnail, _staticThumbnail)) return;
+            _activeThumbnail = _staticThumbnail;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumbnail)));
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -1999,5 +2078,190 @@ public partial class ModAnalyzerView : UserControl
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private sealed class HoverAnimController
+    {
+        private sealed record PreparedFrame(BitmapSource Image, int DurationMs);
+
+        private readonly DispatcherTimer _hoverDelayTimer;
+        private readonly DispatcherTimer _frameTimer;
+        private readonly Dictionary<string, List<PreparedFrame>> _cache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Queue<string> _cacheOrder = new();
+
+        private CancellationTokenSource? _loadCts;
+        private object? _activeTarget;
+        private string? _pendingTxtPath;
+        private int? _pendingActionId;
+        private Action<ImageSource>? _applyFrame;
+        private Action? _restoreStatic;
+        private List<PreparedFrame>? _playingFrames;
+        private int _frameIndex;
+
+        public HoverAnimController(Dispatcher dispatcher)
+        {
+            _hoverDelayTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(120)
+            };
+            _hoverDelayTimer.Tick += HoverDelayTimer_Tick;
+
+            _frameTimer = new DispatcherTimer(DispatcherPriority.Render, dispatcher);
+            _frameTimer.Tick += FrameTimer_Tick;
+        }
+
+        public void RequestPlay(
+            object targetKey,
+            string txtPath,
+            int? actionId,
+            Action<ImageSource> applyFrame,
+            Action restoreStatic)
+        {
+            StopAll();
+
+            _activeTarget = targetKey;
+            _pendingTxtPath = txtPath;
+            _pendingActionId = actionId;
+            _applyFrame = applyFrame;
+            _restoreStatic = restoreStatic;
+
+            string key = BuildCacheKey(txtPath, actionId);
+            if (_cache.TryGetValue(key, out var cachedFrames))
+            {
+                StartPlayback(cachedFrames);
+                return;
+            }
+
+            _hoverDelayTimer.Start();
+        }
+
+        public void StopIfTarget(object targetKey)
+        {
+            if (ReferenceEquals(_activeTarget, targetKey))
+                StopAll();
+        }
+
+        public void StopAll()
+        {
+            _hoverDelayTimer.Stop();
+            _frameTimer.Stop();
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+            _loadCts = null;
+
+            _playingFrames = null;
+            _frameIndex = 0;
+
+            var restore = _restoreStatic;
+            _activeTarget = null;
+            _pendingTxtPath = null;
+            _pendingActionId = null;
+            _applyFrame = null;
+            _restoreStatic = null;
+
+            restore?.Invoke();
+        }
+
+        public void ClearCache()
+        {
+            StopAll();
+            _cache.Clear();
+            _cacheOrder.Clear();
+        }
+
+        private async void HoverDelayTimer_Tick(object? sender, EventArgs e)
+        {
+            _hoverDelayTimer.Stop();
+            if (_activeTarget == null || string.IsNullOrWhiteSpace(_pendingTxtPath))
+                return;
+
+            object targetSnapshot = _activeTarget;
+            string txtPath = _pendingTxtPath;
+            int? actionId = _pendingActionId;
+
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+            _loadCts = new CancellationTokenSource();
+            CancellationToken ct = _loadCts.Token;
+
+            List<PreparedFrame> prepared;
+            try
+            {
+                prepared = await Task.Run(() =>
+                {
+                    if (ct.IsCancellationRequested)
+                        return new List<PreparedFrame>();
+
+                    var rawFrames = ModAnalyzerService.LoadHoverAnimationFrames(txtPath, actionId, maxFrames: 18, targetEdge: 64);
+                    var list = new List<PreparedFrame>(rawFrames.Count);
+                    foreach (var f in rawFrames)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        var bmp = BitmapSource.Create(
+                            f.PixelWidth,
+                            f.PixelHeight,
+                            96,
+                            96,
+                            PixelFormats.Pbgra32,
+                            null,
+                            f.BgraPremulPixels,
+                            f.PixelWidth * 4);
+                        bmp.Freeze();
+                        int ms = Math.Clamp(f.WaitTicks * 45, 70, 320);
+                        list.Add(new PreparedFrame(bmp, ms));
+                    }
+                    return list;
+                }, ct);
+            }
+            catch
+            {
+                return;
+            }
+
+            if (ct.IsCancellationRequested || !ReferenceEquals(_activeTarget, targetSnapshot) || prepared.Count <= 1)
+                return;
+
+            string key = BuildCacheKey(txtPath, actionId);
+            if (!_cache.ContainsKey(key))
+            {
+                _cache[key] = prepared;
+                _cacheOrder.Enqueue(key);
+                while (_cacheOrder.Count > 14)
+                {
+                    string oldest = _cacheOrder.Dequeue();
+                    _cache.Remove(oldest);
+                }
+            }
+
+            StartPlayback(prepared);
+        }
+
+        private void StartPlayback(List<PreparedFrame> frames)
+        {
+            if (frames.Count <= 1 || _applyFrame == null) return;
+
+            _playingFrames = frames;
+            _frameIndex = 0;
+            _applyFrame(frames[0].Image);
+            _frameTimer.Interval = TimeSpan.FromMilliseconds(frames[0].DurationMs);
+            _frameTimer.Start();
+        }
+
+        private void FrameTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_playingFrames == null || _playingFrames.Count == 0 || _applyFrame == null)
+            {
+                _frameTimer.Stop();
+                return;
+            }
+
+            _frameIndex = (_frameIndex + 1) % _playingFrames.Count;
+            var cur = _playingFrames[_frameIndex];
+            _applyFrame(cur.Image);
+            _frameTimer.Interval = TimeSpan.FromMilliseconds(cur.DurationMs);
+        }
+
+        private static string BuildCacheKey(string txtPath, int? actionId) =>
+            $"{txtPath}::{(actionId.HasValue ? actionId.Value.ToString() : "default")}";
     }
 }

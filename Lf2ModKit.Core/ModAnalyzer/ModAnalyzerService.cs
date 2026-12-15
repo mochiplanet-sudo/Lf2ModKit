@@ -8,6 +8,7 @@ using Lf2ModKit.Core.FrameInspector;
 using Lf2ModKit.Core.IdRegistry;
 using Lf2ModKit.Core.StageEditor;
 using SkiaSharp;
+using System.Runtime.InteropServices;
 
 namespace Lf2ModKit.Core.ModAnalyzer;
 
@@ -641,6 +642,7 @@ public static class ModAnalyzerService
             objectsById.TryAdd(obj.Raw.Id, obj);
 
         var thumbCache = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
+        var localSheetCache = new Dictionary<string, (SKBitmap Bmp, Dictionary<int, SKRectI> JsonRects)>(StringComparer.OrdinalIgnoreCase);
         var sheetService = new Lf2SpriteSheetService();
 
         try
@@ -648,7 +650,7 @@ public static class ModAnalyzerService
             // 先產生每個物件的列表小縮圖
             foreach (var obj in parsedObjects)
             {
-                obj.ThumbnailBytes = BuildObjectPrimaryThumbnail(obj, appRootDir, diskFilesByNormRel, sheetService, thumbCache);
+                obj.ThumbnailBytes = BuildObjectPrimaryThumbnail(obj, appRootDir, diskFilesByNormRel, localSheetCache, thumbCache);
             }
 
             // 建立反向依賴字典（物件 opoint 呼叫）
@@ -693,7 +695,7 @@ public static class ModAnalyzerService
             var finalObjects = new List<ModObjectSummary>(parsedObjects.Count);
             foreach (var obj in parsedObjects)
             {
-                var outgoingNodes = ExpandOutgoingOidBfs(obj, objectsById, sheetService, thumbCache);
+                var outgoingNodes = ExpandOutgoingOidBfs(obj, objectsById, localSheetCache, thumbCache);
 
                 // 檢查直接呼叫不存在的 OID，補進健康檢查
                 foreach (var node in outgoingNodes.Where(n => n.Depth == 1 && !n.Exists))
@@ -791,6 +793,9 @@ public static class ModAnalyzerService
         }
         finally
         {
+            foreach (var entry in localSheetCache.Values)
+                entry.Bmp.Dispose();
+            localSheetCache.Clear();
             sheetService.ClearCache();
         }
     }
@@ -798,7 +803,7 @@ public static class ModAnalyzerService
     private static List<ModOidDepNode> ExpandOutgoingOidBfs(
         WorkingObjectData rootObj,
         Dictionary<int, WorkingObjectData> objectsById,
-        Lf2SpriteSheetService sheetService,
+        Dictionary<string, (SKBitmap Bmp, Dictionary<int, SKRectI> JsonRects)> localSheetCache,
         Dictionary<string, byte[]?> thumbCache)
     {
         var result = new List<ModOidDepNode>();
@@ -824,7 +829,7 @@ public static class ModAnalyzerService
                 byte[]? nodeThumb = null;
                 if (exists && targetObj != null)
                 {
-                    nodeThumb = GetThumbnailForObjectAction(targetObj, actionId, sheetService, thumbCache);
+                    nodeThumb = GetThumbnailForObjectAction(targetObj, actionId, localSheetCache, thumbCache);
                 }
 
                 result.Add(new ModOidDepNode(
@@ -852,17 +857,156 @@ public static class ModAnalyzerService
         return result;
     }
 
+    public static IReadOnlyList<ModSpriteAnimFrame> LoadHoverAnimationFrames(
+        string txtPath,
+        int? actionFrameId,
+        int maxFrames = 18,
+        int targetEdge = 64)
+    {
+        if (string.IsNullOrWhiteSpace(txtPath) || !File.Exists(txtPath))
+            return Array.Empty<ModSpriteAnimFrame>();
+
+        try
+        {
+            string rawText = File.ReadAllText(txtPath, Encoding.UTF8);
+            Lf2ParsedDocument doc = Lf2DataParser.Parse(rawText);
+            if (doc.Frames.Count == 0 || doc.Header.Sheets.Count == 0)
+                return Array.Empty<ModSpriteAnimFrame>();
+
+            string appRoot = ResolveAppRootFromTxt(txtPath);
+            string? spriteRoot = ResolveSpriteRoot(appRoot, txtPath, doc.Header);
+            if (string.IsNullOrWhiteSpace(spriteRoot))
+                return Array.Empty<ModSpriteAnimFrame>();
+
+            var frameById = new Dictionary<int, Lf2Frame>();
+            foreach (var f in doc.Frames)
+                frameById.TryAdd(f.Id, f);
+
+            int startId = actionFrameId ?? (frameById.ContainsKey(0) ? 0 : doc.Frames[0].Id);
+            if (!frameById.TryGetValue(startId, out var cur))
+                return Array.Empty<ModSpriteAnimFrame>();
+
+            var sequence = new List<Lf2Frame>();
+            var visited = new HashSet<int>();
+            while (cur != null && sequence.Count < maxFrames && visited.Add(cur.Id))
+            {
+                sequence.Add(cur);
+                if (cur.Next <= 0 || cur.Next == 999 || cur.Next == 1000 || cur.Next == 1200)
+                    break;
+                frameById.TryGetValue(cur.Next, out cur);
+            }
+
+            if (sequence.Count == 0)
+                return Array.Empty<ModSpriteAnimFrame>();
+
+            var localSheets = new Dictionary<string, (SKBitmap Bmp, SKImage Img, Dictionary<int, SKRectI> JsonRects)>(StringComparer.OrdinalIgnoreCase);
+            var rawSlices = new List<(Lf2Frame Frame, SKBitmap SheetBmp, SKImage SheetImg, SKRectI CellRect, SKRectI LocalTrimRect)>();
+
+            try
+            {
+                foreach (var frame in sequence)
+                {
+                    Lf2SpriteSheetDef? sheet = doc.Header.Sheets.FirstOrDefault(s => frame.Pic >= s.StartPic && frame.Pic <= s.EndPic);
+                    if (sheet == null) continue;
+
+                    string? resolvedImg = Lf2SpriteSheetService.ResolveSheetFilePath(spriteRoot, sheet.Path);
+                    if (resolvedImg == null) continue;
+
+                    if (!localSheets.TryGetValue(resolvedImg, out var sheetEntry))
+                    {
+                        var bgra = DecodeAsStandardBgra(resolvedImg);
+                        if (bgra == null) continue;
+
+                        var skImg = SKImage.FromBitmap(bgra);
+                        var jsonRects = LoadJsonFrameRectsIfExists(resolvedImg);
+                        sheetEntry = (bgra, skImg, jsonRects);
+                        localSheets[resolvedImg] = sheetEntry;
+                    }
+
+                    if (!TryGetCellRect(sheetEntry.Bmp, sheetEntry.JsonRects, doc.Header, sheet, frame.Pic, out SKRectI cellRect))
+                        continue;
+
+                    if (TryFindOpaqueBounds(sheetEntry.Bmp, cellRect, out SKRectI localTrimRect, out _))
+                    {
+                        rawSlices.Add((frame, sheetEntry.Bmp, sheetEntry.Img, cellRect, localTrimRect));
+                    }
+                }
+
+                if (rawSlices.Count <= 1)
+                    return Array.Empty<ModSpriteAnimFrame>();
+
+                bool sameCellSize = rawSlices.All(s =>
+                    s.CellRect.Width == rawSlices[0].CellRect.Width &&
+                    s.CellRect.Height == rawSlices[0].CellRect.Height);
+
+                SKRectI unionRect = rawSlices[0].LocalTrimRect;
+                if (sameCellSize)
+                {
+                    int minX = rawSlices.Min(s => s.LocalTrimRect.Left);
+                    int minY = rawSlices.Min(s => s.LocalTrimRect.Top);
+                    int maxX = rawSlices.Max(s => s.LocalTrimRect.Right);
+                    int maxY = rawSlices.Max(s => s.LocalTrimRect.Bottom);
+                    unionRect = new SKRectI(minX, minY, maxX, maxY);
+                }
+
+                var result = new List<ModSpriteAnimFrame>(rawSlices.Count);
+                foreach (var slice in rawSlices)
+                {
+                    SKRectI localCrop = sameCellSize ? unionRect : slice.LocalTrimRect;
+                    var absSrcRect = new SKRect(
+                        slice.CellRect.Left + localCrop.Left,
+                        slice.CellRect.Top + localCrop.Top,
+                        Math.Min(slice.CellRect.Right, slice.CellRect.Left + localCrop.Right),
+                        Math.Min(slice.CellRect.Bottom, slice.CellRect.Top + localCrop.Bottom));
+
+                    if (TryRenderPremulBgra(slice.SheetImg, absSrcRect, targetEdge, out int pw, out int ph, out byte[] pixels))
+                    {
+                        result.Add(new ModSpriteAnimFrame(slice.Frame.Id, Math.Max(1, slice.Frame.Wait), pw, ph, pixels));
+                    }
+                }
+
+                return result;
+            }
+            finally
+            {
+                foreach (var entry in localSheets.Values)
+                {
+                    entry.Img.Dispose();
+                    entry.Bmp.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            return Array.Empty<ModSpriteAnimFrame>();
+        }
+    }
+
+    private static string ResolveAppRootFromTxt(string txtPath)
+    {
+        string? dir = Path.GetDirectoryName(txtPath);
+        while (!string.IsNullOrEmpty(dir))
+        {
+            if (Directory.Exists(Path.Combine(dir, "_res_pngs")) ||
+                Directory.Exists(Path.Combine(dir, "_res_data")))
+            {
+                return dir;
+            }
+            dir = Path.GetDirectoryName(dir);
+        }
+        return Path.GetDirectoryName(txtPath) ?? string.Empty;
+    }
+
     private static byte[]? BuildObjectPrimaryThumbnail(
         WorkingObjectData obj,
         string appRootDir,
         Dictionary<string, DiskAssetInfo> diskFiles,
-        Lf2SpriteSheetService sheetService,
+        Dictionary<string, (SKBitmap Bmp, Dictionary<int, SKRectI> JsonRects)> localSheetCache,
         Dictionary<string, byte[]?> thumbCache)
     {
         if (!obj.FileExists || obj.ParsedDoc == null)
             return null;
 
-        // 角色 (type 0) 優先擷取 small / head 大頭貼
         if (obj.Raw.TypeCode == 0)
         {
             string? portraitRel = !string.IsNullOrWhiteSpace(obj.BmpExtras.SmallPath)
@@ -885,13 +1029,13 @@ public static class ModAnalyzerService
             }
         }
 
-        return GetThumbnailForObjectAction(obj, null, sheetService, thumbCache);
+        return GetThumbnailForObjectAction(obj, null, localSheetCache, thumbCache);
     }
 
     private static byte[]? GetThumbnailForObjectAction(
         WorkingObjectData obj,
         int? actionFrameId,
-        Lf2SpriteSheetService sheetService,
+        Dictionary<string, (SKBitmap Bmp, Dictionary<int, SKRectI> JsonRects)> localSheetCache,
         Dictionary<string, byte[]?> thumbCache)
     {
         if (!obj.FileExists || obj.ParsedDoc == null || obj.ResolvedTxtPath == null || obj.SpriteRootDir == null)
@@ -901,12 +1045,11 @@ public static class ModAnalyzerService
         if (doc.Frames.Count == 0 || doc.Header.Sheets.Count == 0)
             return null;
 
-        int startFrameId = actionFrameId ?? 0;
+        int startFrameId = actionFrameId ?? (doc.Frames.Any(f => f.Id == 0) ? 0 : doc.Frames[0].Id);
         string cacheKey = $"act::{obj.ResolvedTxtPath}::{startFrameId}";
         if (thumbCache.TryGetValue(cacheKey, out byte[]? cached))
             return cached;
 
-        // 沿著 next 鏈最多追蹤 8 幀，跳過起始全透明空白預備幀（如 firen_flame f109 pic 48 → f110 pic 34）
         var frameById = new Dictionary<int, Lf2Frame>();
         foreach (var f in doc.Frames)
             frameById.TryAdd(f.Id, f);
@@ -926,18 +1069,15 @@ public static class ModAnalyzerService
             }
         }
 
-        if (candidatePics.Count > 0)
+        bool pickLargest = obj.Raw.TypeCode != 0 || actionFrameId.HasValue;
+        byte[]? chosenThumb = BuildTrimmedBestThumbnail(doc.Header, candidatePics, obj.SpriteRootDir, localSheetCache, pickLargest, 56);
+
+        if (chosenThumb != null)
         {
-            var cropped = sheetService.CropFirstNonEmptyFrame(doc.Header, candidatePics, obj.SpriteRootDir);
-            if (cropped != null)
-            {
-                byte[]? scaled = ScalePngBytes(cropped.PngBytes, 56);
-                thumbCache[cacheKey] = scaled;
-                if (scaled != null) return scaled;
-            }
+            thumbCache[cacheKey] = chosenThumb;
+            return chosenThumb;
         }
 
-        // 若該 action 鏈全透明或找不到，退回該物件第一個非空白影格
         string fallbackKey = $"first::{obj.ResolvedTxtPath}";
         if (thumbCache.TryGetValue(fallbackKey, out byte[]? fallbackCached))
         {
@@ -946,11 +1086,332 @@ public static class ModAnalyzerService
         }
 
         var fallbackPics = doc.Frames.Take(16).Select(f => f.Pic);
-        var firstCrop = sheetService.CropFirstNonEmptyFrame(doc.Header, fallbackPics, obj.SpriteRootDir);
-        byte[]? firstThumb = firstCrop != null ? ScalePngBytes(firstCrop.PngBytes, 56) : null;
+        byte[]? firstThumb = BuildTrimmedBestThumbnail(doc.Header, fallbackPics, obj.SpriteRootDir, localSheetCache, pickLargest, 56);
         thumbCache[fallbackKey] = firstThumb;
         thumbCache[cacheKey] = firstThumb;
         return firstThumb;
+    }
+
+    private static byte[]? BuildTrimmedBestThumbnail(
+        Lf2BmpHeader header,
+        IEnumerable<int> candidatePics,
+        string spriteRootDir,
+        Dictionary<string, (SKBitmap Bmp, Dictionary<int, SKRectI> JsonRects)> localSheetCache,
+        bool pickLargestArea,
+        int maxEdge)
+    {
+        byte[]? bestBytes = null;
+        int bestArea = -1;
+        var tried = new HashSet<int>();
+
+        foreach (int pic in candidatePics)
+        {
+            if (!tried.Add(pic)) continue;
+
+            Lf2SpriteSheetDef? sheet = header.Sheets.FirstOrDefault(s => pic >= s.StartPic && pic <= s.EndPic);
+            if (sheet == null) continue;
+
+            string? resolvedImg = Lf2SpriteSheetService.ResolveSheetFilePath(spriteRootDir, sheet.Path);
+            if (resolvedImg == null) continue;
+
+            if (!localSheetCache.TryGetValue(resolvedImg, out var sheetEntry))
+            {
+                var bgra = DecodeAsStandardBgra(resolvedImg);
+                if (bgra == null) continue;
+
+                if (localSheetCache.Count >= 24)
+                {
+                    foreach (var old in localSheetCache.Values)
+                        old.Bmp.Dispose();
+                    localSheetCache.Clear();
+                }
+
+                sheetEntry = (bgra, LoadJsonFrameRectsIfExists(resolvedImg));
+                localSheetCache[resolvedImg] = sheetEntry;
+            }
+
+            if (!TryGetCellRect(sheetEntry.Bmp, sheetEntry.JsonRects, header, sheet, pic, out SKRectI cellRect))
+                continue;
+
+            if (!TryFindOpaqueBounds(sheetEntry.Bmp, cellRect, out SKRectI localTrimRect, out int opaqueScore))
+                continue;
+
+            var absCrop = new SKRectI(
+                cellRect.Left + localTrimRect.Left,
+                cellRect.Top + localTrimRect.Top,
+                Math.Min(cellRect.Right, cellRect.Left + localTrimRect.Right),
+                Math.Min(cellRect.Bottom, cellRect.Top + localTrimRect.Bottom));
+
+            if (!pickLargestArea)
+                return ScaleCroppedRegionToPng(sheetEntry.Bmp, absCrop, maxEdge);
+
+            if (opaqueScore > bestArea)
+            {
+                bestArea = opaqueScore;
+                bestBytes = ScaleCroppedRegionToPng(sheetEntry.Bmp, absCrop, maxEdge);
+            }
+        }
+
+        return bestBytes;
+    }
+
+    private static SKBitmap? DecodeAsStandardBgra(string imagePath)
+    {
+        byte[] imgBytes = File.ReadAllBytes(imagePath);
+        using var decoded = SKBitmap.Decode(imgBytes);
+        if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
+            return null;
+
+        var bgra = new SKBitmap(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        using (var canvas = new SKCanvas(bgra))
+        using (var tmpImg = SKImage.FromBitmap(decoded))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.DrawImage(tmpImg, 0, 0, SKSamplingOptions.Default);
+        }
+        return bgra;
+    }
+
+    private static Dictionary<int, SKRectI> LoadJsonFrameRectsIfExists(string imageFullPath)
+    {
+        var map = new Dictionary<int, SKRectI>();
+        try
+        {
+            string jsonPath = Path.ChangeExtension(imageFullPath, ".json");
+            if (!File.Exists(jsonPath))
+                return map;
+
+            string raw = File.ReadAllText(jsonPath, Encoding.UTF8);
+            using var jdoc = JsonDocument.Parse(raw);
+            if (!jdoc.RootElement.TryGetProperty("frames", out var framesEl) || framesEl.ValueKind != JsonValueKind.Object)
+                return map;
+
+            foreach (var prop in framesEl.EnumerateObject())
+            {
+                Match m = Regex.Match(prop.Name, @"-(-?\d+)\.png$", RegexOptions.IgnoreCase);
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pic))
+                    continue;
+
+                if (prop.Value.TryGetProperty("frame", out var fEl))
+                {
+                    int x = fEl.TryGetProperty("x", out var xe) && xe.TryGetInt32(out int xv) ? xv : 0;
+                    int y = fEl.TryGetProperty("y", out var ye) && ye.TryGetInt32(out int yv) ? yv : 0;
+                    int w = fEl.TryGetProperty("w", out var we) && we.TryGetInt32(out int wv) ? wv : 0;
+                    int h = fEl.TryGetProperty("h", out var he) && he.TryGetInt32(out int hv) ? hv : 0;
+                    if (w > 0 && h > 0)
+                        map[pic] = new SKRectI(x, y, x + w, y + h);
+                }
+            }
+        }
+        catch
+        {
+            // JSON 失敗時自動退回網格推算
+        }
+        return map;
+    }
+
+    private static bool TryGetCellRect(
+        SKBitmap sheetBmp,
+        Dictionary<int, SKRectI> jsonRects,
+        Lf2BmpHeader header,
+        Lf2SpriteSheetDef sheet,
+        int pic,
+        out SKRectI cellRect)
+    {
+        if (jsonRects.TryGetValue(pic, out SKRectI jRect))
+        {
+            int left = Math.Clamp(jRect.Left, 0, sheetBmp.Width);
+            int top = Math.Clamp(jRect.Top, 0, sheetBmp.Height);
+            int right = Math.Clamp(jRect.Right, 0, sheetBmp.Width);
+            int bottom = Math.Clamp(jRect.Bottom, 0, sheetBmp.Height);
+            if (right > left && bottom > top)
+            {
+                cellRect = new SKRectI(left, top, right, bottom);
+                return true;
+            }
+        }
+
+        int scale = header.Resized > 0 ? header.Resized : 1;
+        if (sheet.CellW > 0 && sheet.Row > 0)
+        {
+            int byWidth = (int)Math.Round((double)sheetBmp.Width / (sheet.Row * sheet.CellW), MidpointRounding.AwayFromZero);
+            if (byWidth >= 1) scale = byWidth;
+        }
+
+        double strideX = sheet.CellW > 0 ? sheet.CellW * scale : (double)sheetBmp.Width / sheet.Row;
+        double strideY = sheet.CellH > 0 ? sheet.CellH * scale : (double)sheetBmp.Height / sheet.Col;
+
+        if (strideX * sheet.Row > sheetBmp.Width + scale)
+            strideX = (double)sheetBmp.Width / sheet.Row;
+        if (strideY * sheet.Col > sheetBmp.Height + scale)
+            strideY = (double)sheetBmp.Height / sheet.Col;
+
+        int cropW = Math.Clamp((int)Math.Round(strideX), 1, sheetBmp.Width);
+        int cropH = Math.Clamp((int)Math.Round(strideY), 1, sheetBmp.Height);
+
+        int localIdx = pic - sheet.StartPic;
+        int xIdx = localIdx % sheet.Row;
+        int yIdx = localIdx / sheet.Row;
+
+        int srcX = (int)Math.Round(xIdx * strideX);
+        int srcY = (int)Math.Round(yIdx * strideY);
+        if (srcX < 0 || srcY < 0 || srcX >= sheetBmp.Width || srcY >= sheetBmp.Height)
+        {
+            cellRect = default;
+            return false;
+        }
+
+        int safeW = Math.Min(cropW, sheetBmp.Width - srcX);
+        int safeH = Math.Min(cropH, sheetBmp.Height - srcY);
+        cellRect = new SKRectI(srcX, srcY, srcX + safeW, srcY + safeH);
+        return safeW > 0 && safeH > 0;
+    }
+
+    private static bool TryGetCellRect(SKBitmap sheetBmp, Lf2BmpHeader header, Lf2SpriteSheetDef sheet, int pic, out SKRectI cellRect)
+    {
+        double strideX = (double)sheetBmp.Width / sheet.Row;
+        double strideY = (double)sheetBmp.Height / sheet.Col;
+
+        int detectedScale = sheet.CellW > 0
+            ? Math.Max(1, (int)Math.Round(strideX / sheet.CellW, MidpointRounding.AwayFromZero))
+            : Math.Max(1, header.Resized);
+
+        int cropW = Math.Clamp(sheet.CellW * detectedScale, 1, sheetBmp.Width);
+        int cropH = Math.Clamp(sheet.CellH * detectedScale, 1, sheetBmp.Height);
+
+        int localIdx = pic - sheet.StartPic;
+        int xIdx = localIdx % sheet.Row;
+        int yIdx = localIdx / sheet.Row;
+
+        int srcX = (int)Math.Round(xIdx * strideX);
+        int srcY = (int)Math.Round(yIdx * strideY);
+        if (srcX < 0 || srcY < 0 || srcX >= sheetBmp.Width || srcY >= sheetBmp.Height)
+        {
+            cellRect = default;
+            return false;
+        }
+
+        int safeW = Math.Min(cropW, sheetBmp.Width - srcX);
+        int safeH = Math.Min(cropH, sheetBmp.Height - srcY);
+        cellRect = new SKRectI(srcX, srcY, srcX + safeW, srcY + safeH);
+        return safeW > 0 && safeH > 0;
+    }
+
+    private static bool TryFindOpaqueBounds(SKBitmap bmp, out SKRectI bounds, out int opaqueScore) =>
+        TryFindOpaqueBounds(bmp, new SKRectI(0, 0, bmp.Width, bmp.Height), out bounds, out opaqueScore);
+
+    private static bool TryFindOpaqueBounds(SKBitmap bmp, SKRectI region, out SKRectI localBounds, out int opaqueScore)
+    {
+        int w = region.Width;
+        int h = region.Height;
+        int step = Math.Max(1, Math.Min(w, h) / 64);
+
+        int minX = w;
+        int minY = h;
+        int maxX = -1;
+        int maxY = -1;
+        int hits = 0;
+
+        for (int y = 0; y < h; y += step)
+        {
+            for (int x = 0; x < w; x += step)
+            {
+                if (bmp.GetPixel(region.Left + x, region.Top + y).Alpha > 8)
+                {
+                    hits++;
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+
+        if (hits == 0 || maxX < minX || maxY < minY)
+        {
+            localBounds = default;
+            opaqueScore = 0;
+            return false;
+        }
+
+        int pad = Math.Max(step + 2, Math.Max(w, h) / 36);
+        int left = Math.Max(0, minX - pad);
+        int top = Math.Max(0, minY - pad);
+        int right = Math.Min(w, maxX + 1 + pad);
+        int bottom = Math.Min(h, maxY + 1 + pad);
+
+        localBounds = new SKRectI(left, top, right, bottom);
+        opaqueScore = hits * step * step;
+        return true;
+    }
+
+    private static byte[]? ScaleCroppedRegionToPng(SKBitmap src, SKRectI cropRect, int maxEdge)
+    {
+        int cw = Math.Max(1, cropRect.Width);
+        int ch = Math.Max(1, cropRect.Height);
+        double ratio = (cw <= maxEdge && ch <= maxEdge)
+            ? 1.0
+            : Math.Min((double)maxEdge / cw, (double)maxEdge / ch);
+
+        int tw = Math.Max(1, (int)Math.Round(cw * ratio));
+        int th = Math.Max(1, (int)Math.Round(ch * ratio));
+
+        using var scaled = new SKBitmap(tw, th, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        using (var canvas = new SKCanvas(scaled))
+        using (var img = SKImage.FromBitmap(src))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.DrawImage(
+                img,
+                new SKRect(cropRect.Left, cropRect.Top, cropRect.Right, cropRect.Bottom),
+                SKRect.Create(0, 0, tw, th),
+                SKSamplingOptions.Default);
+        }
+
+        return SkiaImageHelper.EncodePng(scaled);
+    }
+
+    private static bool TryRenderPremulBgra(
+        SKImage srcSheetImg,
+        SKRect absSrcRect,
+        int maxEdge,
+        out int outWidth,
+        out int outHeight,
+        out byte[] bgraPixels)
+    {
+        float cw = Math.Max(1f, absSrcRect.Width);
+        float ch = Math.Max(1f, absSrcRect.Height);
+        double ratio = Math.Min((double)maxEdge / cw, (double)maxEdge / ch);
+        if (ratio > 1.5) ratio = 1.5;
+
+        outWidth = Math.Max(1, (int)Math.Round(cw * ratio));
+        outHeight = Math.Max(1, (int)Math.Round(ch * ratio));
+
+        using var scaled = new SKBitmap(outWidth, outHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using (var canvas = new SKCanvas(scaled))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.DrawImage(
+                srcSheetImg,
+                absSrcRect,
+                SKRect.Create(0, 0, outWidth, outHeight),
+                SKSamplingOptions.Default);
+        }
+
+        int tightStride = outWidth * 4;
+        bgraPixels = new byte[tightStride * outHeight];
+        IntPtr srcPtr = scaled.GetPixels();
+        if (scaled.RowBytes == tightStride)
+        {
+            Marshal.Copy(srcPtr, bgraPixels, 0, bgraPixels.Length);
+        }
+        else
+        {
+            for (int row = 0; row < outHeight; row++)
+                Marshal.Copy(IntPtr.Add(srcPtr, row * scaled.RowBytes), bgraPixels, row * tightStride, tightStride);
+        }
+
+        return true;
     }
 
     private static byte[]? LoadAndScaleImageFile(string fullPath, int maxEdge)
