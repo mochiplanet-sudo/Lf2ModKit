@@ -1,0 +1,908 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.ModAnalyzer.ModAnalyzerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             AllowDrop="True"
+             DragOver="Root_DragOver"
+             Drop="Root_Drop">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 頂部導航列（匯入成功後顯示） -->
+        <Border x:Name="PanelTopBar"
+                Grid.Row="0"
+                Background="#222226"
+                BorderBrush="#333337"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,7"
+                Margin="0,0,0,8"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                    <Button x:Name="BtnBackCatalog"
+                            Content="← 物件圖鑑"
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            Visibility="Collapsed"
+                            Click="BtnBackCatalog_Click"/>
+                    <Button x:Name="BtnNavBack"
+                            Content="← 上一個"
+                            Padding="10,4"
+                            Margin="0,0,10,0"
+                            Visibility="Collapsed"
+                            Click="BtnNavBack_Click"/>
+                </WrapPanel>
+
+                <TextBlock x:Name="TxtHeaderSummary"
+                           Grid.Column="1"
+                           VerticalAlignment="Center"
+                           Foreground="#D4D4DC"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="0,0,10,0"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+
+                <WrapPanel Grid.Column="2" VerticalAlignment="Center">
+                    <Button x:Name="BtnGoFileAudit"
+                            Content="檔案反查與孤兒清理"
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            Click="BtnGoFileAudit_Click"/>
+                    <Button x:Name="BtnSwitchFolder"
+                            Content="換資料夾..."
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            Click="BtnSelectFolder_Click"/>
+                    <Button x:Name="BtnRescan"
+                            Content="重掃"
+                            Padding="10,4"
+                            Click="BtnRescan_Click"/>
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <!-- 狀態列 -->
+        <Border x:Name="StatusBanner"
+                Grid.Row="1"
+                CornerRadius="4"
+                Padding="8,6"
+                Margin="0,0,0,8"
+                Visibility="Collapsed">
+            <TextBlock x:Name="TxtStatus" TextWrapping="Wrap"/>
+        </Border>
+
+        <!-- 0. 起始匯入頁（進入工具只顯示這個） -->
+        <Grid x:Name="PanelWelcome" Grid.Row="2">
+            <Border Background="#222226"
+                    BorderBrush="#333337"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="36,30"
+                    MaxWidth="460"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="資源關聯與健檢"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,8"/>
+                    <TextBlock Text="匯入 LF2R 的 app（或 _res_data）資料夾，透過圖鑑與關聯連線圖檢視物件依賴、健檢異常、檔案反查、孤兒清理與乾淨匯出。"
+                               Foreground="#A8A8B4"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               Margin="0,0,0,18"/>
+                    <Button x:Name="BtnWelcomeImport"
+                            Content="匯入 app 資料夾..."
+                            Padding="22,9"
+                            FontSize="14"
+                            HorizontalAlignment="Center"
+                            Click="BtnSelectFolder_Click"/>
+                    <TextBlock Text="也可直接將資料夾拖放至此視窗"
+                               Foreground="#7E7E8A"
+                               FontSize="12"
+                               HorizontalAlignment="Center"
+                               Margin="0,12,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 1. 方形卡片圖鑑頁 -->
+        <Grid x:Name="PanelCatalog" Grid.Row="2" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Background="#222226"
+                    BorderBrush="#333337"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10,7"
+                    Margin="0,0,0,8">
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBox x:Name="TxtCatalogSearch"
+                             Width="185"
+                             Margin="0,2,8,2"
+                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                             ToolTip="搜尋物件 ID、名稱或資料檔名"
+                             TextChanged="TxtCatalogSearch_TextChanged"/>
+                    <ComboBox x:Name="CmbCatalogType"
+                              Width="136"
+                              Margin="0,2,10,2"
+                              SelectionChanged="CatalogFilter_Changed">
+                        <ComboBoxItem Content="全部類型" Tag="all" IsSelected="True"/>
+                        <ComboBoxItem Content="0 角色" Tag="0"/>
+                        <ComboBoxItem Content="1,2,4,6 武器道具" Tag="weapon"/>
+                        <ComboBoxItem Content="3 氣功/特效" Tag="3"/>
+                        <ComboBoxItem Content="5 系統/其他" Tag="5"/>
+                    </ComboBox>
+                    <CheckBox x:Name="ChkCatalogOnlyIssues"
+                              Content="只看異常"
+                              VerticalAlignment="Center"
+                              Margin="0,2,14,2"
+                              Checked="CatalogFilter_Changed"
+                              Unchecked="CatalogFilter_Changed"/>
+                    <CheckBox x:Name="ChkCatalogMultiSelect"
+                              Content="多選打包模式"
+                              VerticalAlignment="Center"
+                              Margin="0,2,10,2"
+                              Checked="ChkCatalogMultiSelect_Changed"
+                              Unchecked="ChkCatalogMultiSelect_Changed"/>
+                    <Button x:Name="BtnExportSelectedCatalog"
+                            Content="匯出已選 (0)..."
+                            Padding="10,4"
+                            Margin="0,2,8,2"
+                            Visibility="Collapsed"
+                            Click="BtnExportSelectedCatalog_Click"/>
+                    <Button x:Name="BtnExportAllClean"
+                            Content="匯出完整乾淨包..."
+                            Padding="10,4"
+                            Margin="0,2,0,2"
+                            Click="BtnExportAllClean_Click"/>
+                </WrapPanel>
+            </Border>
+
+            <Border Grid.Row="1"
+                    Background="#1B1B1F"
+                    BorderBrush="#333337"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="8">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="ItemsCatalog">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="126"
+                                        Height="134"
+                                        Margin="6"
+                                        Background="#25252B"
+                                        BorderBrush="{Binding CardBorderBrush}"
+                                        BorderThickness="2"
+                                        CornerRadius="6"
+                                        Padding="6"
+                                        Cursor="Hand"
+                                        ToolTip="{Binding FullTooltip}"
+                                        MouseLeftButtonUp="CatalogCard_MouseLeftButtonUp">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+
+                                        <!-- 上排：多選勾選框 + 問題角標按鈕 -->
+                                        <Grid Grid.Row="0">
+                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      Visibility="{Binding MultiSelectVisibility}"
+                                                      HorizontalAlignment="Left"
+                                                      VerticalAlignment="Top"
+                                                      Checked="CatalogCardCheck_Changed"
+                                                      Unchecked="CatalogCardCheck_Changed"/>
+                                            <Button Content="{Binding IssueBadgeText}"
+                                                    Background="{Binding IssueBadgeBg}"
+                                                    BorderBrush="{Binding CardBorderBrush}"
+                                                    Foreground="#FFFFFF"
+                                                    FontSize="10"
+                                                    Padding="5,1"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Top"
+                                                    Visibility="{Binding HasIssueVisibility}"
+                                                    ToolTip="點擊檢視異常與名稱問題明細"
+                                                    Click="CatalogIssueBadge_Click"/>
+                                        </Grid>
+
+                                        <!-- 中間縮圖 -->
+                                        <Border Grid.Row="1"
+                                                Width="58"
+                                                Height="58"
+                                                Background="#1A1A1F"
+                                                CornerRadius="4"
+                                                Padding="2"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center">
+                                            <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+                                        </Border>
+
+                                        <!-- 底部文字 -->
+                                        <StackPanel Grid.Row="2" Margin="0,4,0,0">
+                                            <TextBlock Text="{Binding ObjectName}"
+                                                       FontWeight="SemiBold"
+                                                       FontSize="12"
+                                                       HorizontalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       Foreground="#9B9BA6"
+                                                       FontSize="10"
+                                                       HorizontalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- 2. 物件關聯節點圖頁 -->
+        <Grid x:Name="PanelObjectGraph" Grid.Row="2" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Background="#222226"
+                    BorderBrush="#333337"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="10,7"
+                    Margin="0,0,0,8">
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtGraphObjectTitle"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Margin="0,2,10,2"/>
+                    <Button x:Name="BtnGraphIssueBadge"
+                            Content="健檢正常"
+                            Padding="8,3"
+                            Margin="0,2,12,2"
+                            Click="BtnGraphIssueBadge_Click"/>
+                    <CheckBox x:Name="ChkShowAssetNodes"
+                              Content="顯示圖音實檔 (.png/.json/.mp3)"
+                              VerticalAlignment="Center"
+                              Margin="0,2,12,2"
+                              Checked="ChkShowAssetNodes_Changed"
+                              Unchecked="ChkShowAssetNodes_Changed"/>
+                    <CheckBox x:Name="ChkHideReboundSelfRef"
+                              Content="隱藏反彈自引用"
+                              IsChecked="True"
+                              VerticalAlignment="Center"
+                              Margin="0,2,12,2"
+                              ToolTip="隱藏氣功在 state 3003 (rebounding) 因被打飛反彈而呼叫自己的連線"
+                              Checked="ChkShowAssetNodes_Changed"
+                              Unchecked="ChkShowAssetNodes_Changed"/>
+                    <Button x:Name="BtnOpenRenameDrawer"
+                            Content="改名 / 修復名稱"
+                            Padding="10,4"
+                            Margin="0,2,6,2"
+                            Click="BtnOpenRenameDrawer_Click"/>
+                    <Button x:Name="BtnGraphFit"
+                            Content="全覽置中"
+                            Padding="10,4"
+                            Margin="0,2,6,2"
+                            Click="BtnGraphFit_Click"/>
+                    <Button x:Name="BtnGraphOpenFolder"
+                            Content="開所在資料夾"
+                            Padding="10,4"
+                            Margin="0,2,0,2"
+                            Click="BtnGraphOpenFolder_Click"/>
+                </WrapPanel>
+            </Border>
+
+            <Border x:Name="ObjGraphViewport"
+                    Grid.Row="1"
+                    Background="#131317"
+                    BorderBrush="#333337"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    ClipToBounds="True"
+                    MouseLeftButtonDown="ObjGraphViewport_MouseLeftButtonDown"
+                    MouseMove="ObjGraphViewport_MouseMove"
+                    MouseLeftButtonUp="ObjGraphViewport_MouseLeftButtonUp"
+                    MouseWheel="ObjGraphViewport_MouseWheel">
+                <Grid>
+                    <Canvas x:Name="ObjGraphCanvas"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"/>
+
+                    <TextBlock Text="空白處拖曳平移｜滾輪縮放｜點擊方塊進入該物件或反查該檔案"
+                               Foreground="#6E6E7A"
+                               FontSize="11"
+                               HorizontalAlignment="Left"
+                               VerticalAlignment="Bottom"
+                               Margin="12,10"
+                               IsHitTestVisible="False"/>
+
+                    <!-- 右下角匯出按鈕 -->
+                    <Button x:Name="BtnGraphExport"
+                            Content="匯出此物件..."
+                            Padding="16,8"
+                            FontWeight="SemiBold"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="14"
+                            Click="BtnGraphExport_Click"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 3. 檔案反查與孤兒清理頁 -->
+        <Grid x:Name="PanelFileAudit" Grid.Row="2" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="295" MinWidth="230"/>
+                <ColumnDefinition Width="6"/>
+                <ColumnDefinition Width="*" MinWidth="360"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左側實檔與孤兒清單 -->
+            <Border Grid.Column="0"
+                    Background="#222226"
+                    BorderBrush="#333337"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="8">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBox x:Name="TxtAuditSearch"
+                             Grid.Row="0"
+                             Margin="0,0,0,6"
+                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                             ToolTip="輸入檔名或路徑搜尋（如 firen、020.mp3）"
+                             TextChanged="TxtAuditSearch_TextChanged"/>
+
+                    <WrapPanel Grid.Row="1" Margin="0,0,0,6">
+                        <RadioButton x:Name="RbAuditAll"
+                                     GroupName="AuditMode"
+                                     Content="全部實檔"
+                                     IsChecked="True"
+                                     Margin="0,0,12,0"
+                                     Checked="AuditMode_Changed"/>
+                        <RadioButton x:Name="RbAuditOrphans"
+                                     GroupName="AuditMode"
+                                     Content="只看孤兒"
+                                     Checked="AuditMode_Changed"/>
+                    </WrapPanel>
+
+                    <StackPanel x:Name="PanelOrphanActions"
+                                Grid.Row="2"
+                                Visibility="Collapsed"
+                                Margin="0,0,0,6">
+                        <CheckBox x:Name="ChkAuditHideSystem"
+                                  Content="隱藏系統建議檔 (001~099 mp3 / UI)"
+                                  IsChecked="True"
+                                  Margin="0,0,0,6"
+                                  Checked="AuditFilter_Changed"
+                                  Unchecked="AuditFilter_Changed"/>
+                        <WrapPanel>
+                            <Button Content="全選"
+                                    Padding="8,3"
+                                    Margin="0,0,4,0"
+                                    Click="BtnAuditSelectAll_Click"/>
+                            <Button Content="取消"
+                                    Padding="8,3"
+                                    Margin="0,0,6,0"
+                                    Click="BtnAuditUnselectAll_Click"/>
+                            <Button Content="移至 _unused_backup\"
+                                    Padding="9,3"
+                                    Click="BtnAuditMoveBackup_Click"/>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <DataGrid x:Name="GridAuditFiles"
+                              Grid.Row="3"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              SelectionChanged="GridAuditFiles_SelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn x:Name="ColAuditCheck" Header="選" Width="36" Visibility="Collapsed">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="狀態" Width="62" IsReadOnly="True" Binding="{Binding StatusBadge}"/>
+                            <DataGridTemplateColumn Header="相對路徑" Width="*" IsReadOnly="True">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding RelativePath}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding UsageTooltip}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+
+            <GridSplitter Grid.Column="1"
+                          Width="6"
+                          HorizontalAlignment="Stretch"
+                          Background="Transparent"/>
+
+            <!-- 右側單一檔案引用節點圖 -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0"
+                        Background="#222226"
+                        BorderBrush="#333337"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,7"
+                        Margin="0,0,0,8">
+                    <WrapPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtAuditFileTitle"
+                                   Text="請從左側點選一個檔案查看誰引用了它"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Margin="0,2,12,2"/>
+                        <Button x:Name="BtnAuditToggleWhitelist"
+                                Content="加入白名單"
+                                Padding="10,4"
+                                Margin="0,2,6,2"
+                                IsEnabled="False"
+                                Click="BtnAuditToggleWhitelist_Click"/>
+                        <Button x:Name="BtnAuditManageWhitelist"
+                                Content="白名單規則"
+                                Padding="10,4"
+                                Margin="0,2,6,2"
+                                Click="BtnAuditManageWhitelist_Click"/>
+                        <Button x:Name="BtnAuditOpenFolder"
+                                Content="開所在資料夾"
+                                Padding="10,4"
+                                Margin="0,2,6,2"
+                                IsEnabled="False"
+                                Click="BtnAuditOpenFolder_Click"/>
+                        <Button x:Name="BtnAuditFit"
+                                Content="全覽置中"
+                                Padding="10,4"
+                                Margin="0,2,0,2"
+                                Click="BtnAuditFit_Click"/>
+                    </WrapPanel>
+                </Border>
+
+                <Border x:Name="FileGraphViewport"
+                        Grid.Row="1"
+                        Background="#131317"
+                        BorderBrush="#333337"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        ClipToBounds="True"
+                        MouseLeftButtonDown="FileGraphViewport_MouseLeftButtonDown"
+                        MouseMove="FileGraphViewport_MouseMove"
+                        MouseLeftButtonUp="FileGraphViewport_MouseLeftButtonUp"
+                        MouseWheel="FileGraphViewport_MouseWheel">
+                    <Grid>
+                        <Canvas x:Name="FileGraphCanvas"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top"/>
+                        <TextBlock Text="空白處拖曳平移｜滾輪縮放｜點擊引用方塊跳進該物件關聯圖"
+                                   Foreground="#6E6E7A"
+                                   FontSize="11"
+                                   HorizontalAlignment="Left"
+                                   VerticalAlignment="Bottom"
+                                   Margin="12,10"
+                                   IsHitTestVisible="False"/>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- 浮層 1：健檢問題明細 -->
+        <Grid x:Name="OverlayIssues"
+              Grid.RowSpan="3"
+              Background="#A8101014"
+              Visibility="Collapsed">
+            <Border Background="#222226"
+                    BorderBrush="#42424C"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14"
+                    MaxWidth="720"
+                    MaxHeight="520"
+                    Margin="24"
+                    VerticalAlignment="Center">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock x:Name="TxtIssueOverlayTitle"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <Button Content="關閉"
+                                Padding="12,4"
+                                HorizontalAlignment="Right"
+                                Click="BtnCloseIssuesOverlay_Click"/>
+                    </DockPanel>
+
+                    <DataGrid x:Name="GridOverlayIssues"
+                              Grid.Row="1"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="級別" Width="54" Binding="{Binding SeverityLabel}"/>
+                            <DataGridTextColumn Header="類別" Width="105" Binding="{Binding Category}"/>
+                            <DataGridTextColumn Header="位置" Width="105" Binding="{Binding Location}"/>
+                            <DataGridTemplateColumn Header="詳細說明" Width="*">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Message}"
+                                                   TextWrapping="Wrap"
+                                                   ToolTip="{Binding Detail}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <WrapPanel Grid.Row="2" Margin="0,10,0,0" HorizontalAlignment="Right">
+                        <Button x:Name="BtnIssueGoRename"
+                                Content="前往改名 / 修復名稱..."
+                                Padding="12,5"
+                                Margin="0,0,8,0"
+                                Click="BtnIssueGoRename_Click"/>
+                        <Button x:Name="BtnIssueGoGraph"
+                                Content="進入關聯圖"
+                                Padding="12,5"
+                                Click="BtnIssueGoGraph_Click"/>
+                    </WrapPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 浮層 2：改名與名稱修復（精簡圖卡版） -->
+        <Grid x:Name="OverlayRename"
+              Grid.RowSpan="3"
+              Background="#A8101014"
+              Visibility="Collapsed">
+            <Border Background="#222226"
+                    BorderBrush="#42424C"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16"
+                    MaxWidth="860"
+                    MaxHeight="640"
+                    Margin="24"
+                    VerticalAlignment="Center">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock x:Name="TxtRenameOverlayTitle"
+                                   Text="改名與名稱修復"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <Button Content="關閉"
+                                Padding="12,4"
+                                HorizontalAlignment="Right"
+                                Click="BtnCloseRenameOverlay_Click"/>
+                    </DockPanel>
+
+                    <StackPanel Grid.Row="1" Margin="0,0,0,10">
+                        <TextBlock x:Name="TxtRenameSummaryHint"
+                                   Foreground="#A8A8B4"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,10"/>
+
+                        <WrapPanel Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,14,4">
+                                <TextBlock Text="資料檔名（不含 .txt）" Foreground="#B4B4BE" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBox x:Name="TxtEditDataStem"
+                                         Width="210"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True"
+                                         ToolTip="對應 _data.txt 的 file: 檔名與實際 .txt 檔名"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,4">
+                                <TextBlock Text="設定檔內顯示名稱 (&lt;bmp&gt; name)" Foreground="#B4B4BE" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBox x:Name="TxtEditBmpName"
+                                         Width="210"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True"/>
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <WrapPanel Margin="0,0,0,10">
+                            <CheckBox x:Name="ChkRenameExclusiveSheets"
+                                      Content="改資料檔名時，同步更名未共用的圖集 (.png / .json)"
+                                      IsChecked="True"
+                                      Margin="0,0,16,4"/>
+                            <CheckBox x:Name="ChkFixJsonMetaAndKeys"
+                                      Content="自動對齊 .json meta.image 與影格鍵名"
+                                      IsChecked="True"
+                                      Margin="0,0,16,4"/>
+                            <CheckBox x:Name="ChkAlsoUpdateShared"
+                                      Content="若有共用衝突，連同受影響的其他 .txt 一併更名（謹慎）"
+                                      IsChecked="False"
+                                      Margin="0,0,0,4"/>
+                        </WrapPanel>
+
+                        <WrapPanel>
+                            <Button x:Name="BtnPreviewRename"
+                                    Content="1. 預覽會動到的檔案"
+                                    Padding="12,5"
+                                    Margin="0,0,8,0"
+                                    Click="BtnPreviewRename_Click"/>
+                            <Button x:Name="BtnApplyRename"
+                                    Content="2. 確認套用修改"
+                                    Padding="12,5"
+                                    IsEnabled="False"
+                                    Click="BtnApplyRename_Click"/>
+                        </WrapPanel>
+
+                        <Border x:Name="RenameConflictBanner"
+                                Background="#3C2F16"
+                                BorderBrush="#8C6720"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="8,6"
+                                Margin="0,8,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="TxtRenameConflicts"
+                                       Foreground="#FFE2A3"
+                                       TextWrapping="Wrap"/>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 會動到的檔案樹狀圖（點檔案方塊展開細項） -->
+                    <Border x:Name="RenameGraphViewport"
+                            Grid.Row="2"
+                            Background="#131317"
+                            BorderBrush="#333337"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            MinHeight="230"
+                            ClipToBounds="True"
+                            MouseLeftButtonDown="RenameGraphViewport_MouseLeftButtonDown"
+                            MouseMove="RenameGraphViewport_MouseMove"
+                            MouseLeftButtonUp="RenameGraphViewport_MouseLeftButtonUp"
+                            MouseWheel="RenameGraphViewport_MouseWheel">
+                        <Grid>
+                            <Canvas x:Name="RenameGraphCanvas"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"/>
+
+                            <TextBlock Text="點擊檔案方塊展開／收合細項｜空白處拖曳平移｜滾輪縮放"
+                                       Foreground="#6E6E7A"
+                                       FontSize="11"
+                                       HorizontalAlignment="Left"
+                                       VerticalAlignment="Bottom"
+                                       Margin="10,8"
+                                       IsHitTestVisible="False"/>
+
+                            <Button Content="全覽置中"
+                                    Padding="9,3"
+                                    FontSize="11"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    Margin="10,8"
+                                    Click="BtnRenameGraphFit_Click"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 浮層 3：乾淨匯出設定 -->
+        <Grid x:Name="OverlayExport"
+              Grid.RowSpan="3"
+              Background="#A8101014"
+              Visibility="Collapsed">
+            <Border Background="#222226"
+                    BorderBrush="#42424C"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16"
+                    MaxWidth="600"
+                    Margin="24"
+                    VerticalAlignment="Center">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock x:Name="TxtExportOverlayTitle"
+                                   Text="乾淨匯出"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <Button Content="關閉"
+                                Padding="12,4"
+                                HorizontalAlignment="Right"
+                                Click="BtnCloseExportOverlay_Click"/>
+                    </DockPanel>
+
+                    <TextBlock x:Name="TxtExportOverlayDesc"
+                               Foreground="#C8C8D4"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12"/>
+
+                    <TextBlock Text="匯出目標資料夾（會自動保持 _res_data / _res_pngs / mp3 目錄結構）"
+                               Foreground="#A8A8B4"
+                               FontSize="12"
+                               Margin="0,0,0,4"/>
+                    <WrapPanel Margin="0,0,0,10">
+                        <TextBox x:Name="TxtExportTargetDir"
+                                 Width="390"
+                                 Margin="0,0,8,4"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                        <Button Content="瀏覽..."
+                                Padding="12,4"
+                                Margin="0,0,0,4"
+                                Click="BtnBrowseExportDir_Click"/>
+                    </WrapPanel>
+
+                    <StackPanel x:Name="PanelExportPartialOptions" Margin="0,0,0,10">
+                        <CheckBox x:Name="ChkGenerateAnnotatedDataTxt"
+                                  Content="產生含本體貼回標註的精簡版 _data.txt"
+                                  IsChecked="True"
+                                  Margin="0,0,0,6"/>
+                        <CheckBox x:Name="ChkDeleteSourceAfterExport"
+                                  Content="匯出後刪除來源專屬檔案（自動保護仍被其他物件／關卡／白名單共用的檔案）"
+                                  IsChecked="False"/>
+                    </StackPanel>
+
+                    <TextBlock x:Name="TxtExportResultDetail"
+                               Foreground="#FFD38A"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,10"
+                               Visibility="Collapsed"/>
+
+                    <WrapPanel HorizontalAlignment="Right">
+                        <Button x:Name="BtnOpenExportOutput"
+                                Content="開啟匯出目錄"
+                                Padding="12,5"
+                                Margin="0,0,8,0"
+                                IsEnabled="False"
+                                Click="BtnOpenExportOutput_Click"/>
+                        <Button x:Name="BtnExecuteExport"
+                                Content="開始匯出"
+                                Padding="16,5"
+                                FontWeight="SemiBold"
+                                Click="BtnExecuteExport_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 浮層 4：自訂白名單管理 -->
+        <Grid x:Name="OverlayWhitelist"
+              Grid.RowSpan="3"
+              Background="#A8101014"
+              Visibility="Collapsed">
+            <Border Background="#222226"
+                    BorderBrush="#42424C"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="14"
+                    MaxWidth="560"
+                    MaxHeight="420"
+                    Margin="24"
+                    VerticalAlignment="Center">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock Text="自訂白名單規則管理（支援前綴 *，如 _res_pngs/sys/ui_*）"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <Button Content="關閉"
+                                Padding="12,4"
+                                HorizontalAlignment="Right"
+                                Click="BtnCloseWhitelistOverlay_Click"/>
+                    </DockPanel>
+
+                    <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                        <TextBox x:Name="TxtNewWhitelistRule"
+                                 Width="280"
+                                 Margin="0,0,8,0"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"/>
+                        <Button Content="新增規則"
+                                Padding="10,4"
+                                Margin="0,0,6,0"
+                                Click="BtnAddWhitelistRule_Click"/>
+                        <Button Content="移除選取"
+                                Padding="10,4"
+                                Click="BtnRemoveWhitelistRule_Click"/>
+                    </WrapPanel>
+
+                    <DataGrid x:Name="GridWhitelistRules"
+                              Grid.Row="2"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="白名單規則" Width="*" Binding="{Binding .}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 全區載入遮罩 -->
+        <Grid x:Name="LoadingOverlay"
+              Grid.RowSpan="3"
+              Background="#B8141418"
+              Visibility="Collapsed">
+            <Border Background="#26262B"
+                    BorderBrush="#3F3F46"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="24,18"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="處理中..."
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,6"/>
+                    <TextBlock x:Name="TxtLoadingMessage"
+                               Text="正在掃描資料夾..."
+                               Foreground="#B4B4BE"
+                               HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
