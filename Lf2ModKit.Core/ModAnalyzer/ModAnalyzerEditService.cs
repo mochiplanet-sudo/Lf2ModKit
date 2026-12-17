@@ -427,7 +427,9 @@ public static class ModAnalyzerEditService
         if (string.IsNullOrWhiteSpace(req.TargetDir))
             return new ModExportResult(false, "請指定匯出目標資料夾。", string.Empty, 0, 0, 0, 0, Array.Empty<string>());
 
-        Directory.CreateDirectory(req.TargetDir);
+        bool hasBaseline = report.BaselineSummary?.HasBaseline == true;
+        bool excludeVanilla = req.ExcludeUnchangedVanillaFiles && hasBaseline;
+        var assetByPath = report.AllAssets.ToDictionary(a => a.FullPath, StringComparer.OrdinalIgnoreCase);
 
         var objByIndex = report.Objects.ToDictionary(o => o.EntryIndex);
         var objById = new Dictionary<int, ModObjectSummary>();
@@ -458,7 +460,6 @@ public static class ModAnalyzerEditService
                         filesToCopy.Add(p);
                 }
 
-                // 連帶加入 BFS 展開的遞迴依賴物件與實檔
                 foreach (var node in rootObj.OutgoingOidNodes)
                 {
                     if (!node.Exists || !objById.TryGetValue(node.TargetOid, out var depObj))
@@ -477,6 +478,25 @@ public static class ModAnalyzerEditService
         if (exportObjects.Count == 0)
             return new ModExportResult(false, "沒有選取任何可匯出的物件。", req.TargetDir, 0, 0, 0, 0, Array.Empty<string>());
 
+        if (excludeVanilla)
+        {
+            filesToCopy.RemoveWhere(p =>
+                assetByPath.TryGetValue(p, out var aInfo) &&
+                aInfo.VanillaStatus == ModVanillaStatus.VanillaUnchanged);
+
+            if (filesToCopy.Count == 0)
+            {
+                return new ModExportResult(
+                    false,
+                    "相較於 Steam 原版基準，選取範圍內沒有任何新增或修改過的檔案可匯出。",
+                    req.TargetDir,
+                    0, 0, 0, 0,
+                    Array.Empty<string>());
+            }
+        }
+
+        Directory.CreateDirectory(req.TargetDir);
+
         int copiedCount = 0;
         foreach (string srcFull in filesToCopy)
         {
@@ -484,7 +504,6 @@ public static class ModAnalyzerEditService
             string rel = Path.GetRelativePath(report.AppRootDir, srcFull);
             if (rel.StartsWith("..", StringComparison.Ordinal)) continue;
 
-            // 指定物件模式下，_data.txt 由下方精簡產生器獨立寫出
             if (!req.ExportAllActive &&
                 req.GenerateAnnotatedDataTxt &&
                 string.Equals(srcFull, report.DataTxtPath, StringComparison.OrdinalIgnoreCase))
@@ -501,7 +520,6 @@ public static class ModAnalyzerEditService
             copiedCount++;
         }
 
-        // 產出精簡版 _res_data/_data.txt（含貼回本體的清楚指引標註）
         if (!req.ExportAllActive && req.GenerateAnnotatedDataTxt)
         {
             string outDataRel = Path.GetRelativePath(report.AppRootDir, report.DataTxtPath);
@@ -510,12 +528,15 @@ public static class ModAnalyzerEditService
             if (!string.IsNullOrEmpty(outDataDir))
                 Directory.CreateDirectory(outDataDir);
 
-            string annotatedDataTxt = BuildAnnotatedPartialDataTxt(report.DataTxtPath, exportObjects, req.SelectedObjectEntryIndices);
+            string annotatedDataTxt = BuildAnnotatedPartialDataTxt(
+                report.DataTxtPath,
+                exportObjects,
+                req.SelectedObjectEntryIndices,
+                excludeVanilla);
             File.WriteAllText(outDataPath, annotatedDataTxt, Utf8NoBom);
             copiedCount++;
         }
 
-        // 抽離模式：安全刪除來源專屬檔案（保護仍被其他未匯出物件、背景、關卡或白名單引用的檔案）
         int deletedCount = 0;
         var retainedNotes = new List<string>();
 
@@ -524,13 +545,18 @@ public static class ModAnalyzerEditService
             var exportedTxtPaths = new HashSet<string>(
                 exportObjects.Where(o => o.ResolvedTxtPath != null).Select(o => o.ResolvedTxtPath!),
                 StringComparer.OrdinalIgnoreCase);
-            var assetByPath = report.AllAssets.ToDictionary(a => a.FullPath, StringComparer.OrdinalIgnoreCase);
 
-            // 檢查每個被匯出的物件本身是否還被「未匯出的其他物件或關卡」引用
             var retainedObjectTxts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var expObj in exportObjects)
             {
                 if (expObj.ResolvedTxtPath == null) continue;
+
+                if (hasBaseline && expObj.VanillaStatus == ModVanillaStatus.VanillaUnchanged)
+                {
+                    retainedObjectTxts.Add(expObj.ResolvedTxtPath);
+                    retainedNotes.Add($"{Path.GetFileName(expObj.ResolvedTxtPath)}（Steam 原版未改物件，已保護保留）");
+                    continue;
+                }
 
                 var remainingCallers = expObj.IncomingRefs
                     .Where(r => !string.Equals(r.SourceKind, "物件", StringComparison.Ordinal) || !exportedTxtPaths.Contains(r.SourceFilePath))
@@ -562,17 +588,21 @@ public static class ModAnalyzerEditService
 
                 if (assetByPath.TryGetValue(srcFull, out var assetInfo))
                 {
+                    if (hasBaseline && assetInfo.VanillaStatus == ModVanillaStatus.VanillaUnchanged)
+                    {
+                        retainedNotes.Add($"{assetInfo.RelativePath}（Steam 原版未改檔，已保護保留）");
+                        continue;
+                    }
+
                     if (assetInfo.IsWhitelisted || !string.IsNullOrEmpty(assetInfo.SystemNote))
                     {
                         retainedNotes.Add($"{assetInfo.RelativePath}（{assetInfo.SystemNote ?? "白名單保護"}，已保留）");
                         continue;
                     }
 
-                    // 檢查是否還有「未刪除的物件、背景或關卡」在用此檔案
                     var remainingRefs = assetInfo.UsedByRefs.Where(r =>
                         !exportedTxtPaths.Contains(r.SourceFilePath) || retainedObjectTxts.Contains(r.SourceFilePath)).ToList();
 
-                    // 若是 _data.txt 引用了此物件 .txt，且我們會從 _data.txt 移除它，則排除該 _data.txt 行本身
                     if (exportedTxtPaths.Contains(srcFull))
                     {
                         remainingRefs = remainingRefs
@@ -605,15 +635,20 @@ public static class ModAnalyzerEditService
             }
         }
 
+        int effectiveObjectCount = excludeVanilla
+            ? exportObjects.Count(o => o.IsModChangedOrAdded)
+            : exportObjects.Count;
+
+        string modePrefix = excludeVanilla ? "Mod 差分匯出完成" : "乾淨匯出完成";
         string msg = req.DeleteExclusiveSourceAfterExport && !req.ExportAllActive
-            ? $"已匯出 {exportObjects.Count} 個物件（複製 {copiedCount} 檔），刪除來源專屬檔 {deletedCount} 個，保護保留共用檔 {retainedNotes.Count} 個。"
-            : $"乾淨匯出完成：共 {exportObjects.Count} 個物件、複製 {copiedCount} 個關聯實檔。";
+            ? $"已匯出 {effectiveObjectCount} 個物件（複製 {copiedCount} 檔），刪除來源專屬檔 {deletedCount} 個，保護保留共用／原版檔 {retainedNotes.Count} 個。"
+            : $"{modePrefix}：共涵蓋 {effectiveObjectCount} 個物件、複製 {copiedCount} 個關聯實檔。";
 
         return new ModExportResult(
             true,
             msg,
             req.TargetDir,
-            exportObjects.Count,
+            effectiveObjectCount,
             copiedCount,
             deletedCount,
             retainedNotes.Count,
@@ -623,14 +658,16 @@ public static class ModAnalyzerEditService
     private static string BuildAnnotatedPartialDataTxt(
         string originalDataTxtPath,
         List<ModObjectSummary> exportedObjects,
-        IReadOnlyList<int> primarySelectedIndices)
+        IReadOnlyList<int> primarySelectedIndices,
+        bool excludeUnchangedVanilla)
     {
         string raw = File.ReadAllText(originalDataTxtPath, Encoding.UTF8);
         string[] lines = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         var primarySet = new HashSet<int>(primarySelectedIndices);
 
         var primaryLines = new List<string>();
-        var depLines = new List<string>();
+        var depChangedLines = new List<string>();
+        var depVanillaLines = new List<string>();
 
         foreach (var obj in exportedObjects)
         {
@@ -639,15 +676,24 @@ public static class ModAnalyzerEditService
                 : $"id: {obj.Id,-4} type: {obj.TypeCode}  file: {obj.FileRef}  #{obj.ObjectName}";
 
             if (primarySet.Contains(obj.EntryIndex))
+            {
                 primaryLines.Add(lineText);
+            }
+            else if (excludeUnchangedVanilla && obj.VanillaStatus == ModVanillaStatus.VanillaUnchanged)
+            {
+                depVanillaLines.Add(lineText);
+            }
             else
-                depLines.Add(lineText);
+            {
+                depChangedLines.Add(lineText);
+            }
         }
 
         var sb = new StringBuilder();
         sb.AppendLine("# =====================================================================");
-        sb.AppendLine($"# Lf2ModKit 精簡匯出包 _data.txt（匯出時間：{DateTime.Now:yyyy-MM-dd HH:mm}）");
-        sb.AppendLine($"# 共含 {exportedObjects.Count} 個物件（主選 {primaryLines.Count} 筆 ＋ 連帶依賴 {depLines.Count} 筆）");
+        sb.AppendLine($"# Lf2ModKit {(excludeUnchangedVanilla ? "Mod 差分" : "精簡")}匯出包 _data.txt（匯出時間：{DateTime.Now:yyyy-MM-dd HH:mm}）");
+        sb.AppendLine($"# 主選物件 {primaryLines.Count} 筆 ＋ 需打包的連帶依賴 {depChangedLines.Count} 筆" +
+                      (depVanillaLines.Count > 0 ? $"（另有 {depVanillaLines.Count} 筆為 Steam 原版未改依賴，未重複複製檔案）" : string.Empty));
         sb.AppendLine("#");
         sb.AppendLine("# 【加回遊戲本體方式】");
         sb.AppendLine("# 1. 將本資料夾的 _res_data / _res_pngs / mp3 合併複製進本體 app\\ 資料夾。");
@@ -667,15 +713,24 @@ public static class ModAnalyzerEditService
             sb.AppendLine();
         }
 
-        if (depLines.Count > 0)
+        if (depChangedLines.Count > 0)
         {
             sb.AppendLine("# --- [連帶依賴物件（氣功/道具/子物件）] 若本體尚未包含再一併貼回 <object> 區塊內 ---");
-            foreach (string l in depLines)
+            foreach (string l in depChangedLines)
                 sb.AppendLine(l);
             sb.AppendLine();
         }
 
         sb.AppendLine("<object_end>");
+
+        if (depVanillaLines.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("# --- [以下為相依的 Steam 原版未改物件（正版遊戲已內建，勿重複複製貼回）] ---");
+            foreach (string l in depVanillaLines)
+                sb.AppendLine($"# {l}");
+        }
+
         return sb.ToString();
     }
 

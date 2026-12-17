@@ -9,6 +9,7 @@ using Lf2ModKit.Core.IdRegistry;
 using Lf2ModKit.Core.StageEditor;
 using SkiaSharp;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 namespace Lf2ModKit.Core.ModAnalyzer;
 
@@ -30,6 +31,142 @@ public static class ModAnalyzerService
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Lf2ModKit",
         "mod_analyzer_whitelist.json");
+    
+    public static string VanillaBaselineFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lf2ModKit",
+        "mod_analyzer_vanilla_baseline.json");
+
+    public static ModVanillaBaselineSummary GetBaselineSummary()
+    {
+        var baseline = LoadBaseline();
+        return baseline == null
+            ? new ModVanillaBaselineSummary(false, null, string.Empty, 0)
+            : new ModVanillaBaselineSummary(true, baseline.CreatedAtUtc, baseline.SourcePath, baseline.Entries.Count);
+    }
+
+    public static ModVanillaBaseline? LoadBaseline()
+    {
+        try
+        {
+            if (!File.Exists(VanillaBaselineFilePath))
+                return null;
+
+            string json = File.ReadAllText(VanillaBaselineFilePath, Encoding.UTF8);
+            var baseline = JsonSerializer.Deserialize<ModVanillaBaseline>(json);
+            if (baseline == null || baseline.Entries == null || baseline.Entries.Count == 0)
+                return null;
+            return baseline;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static bool ClearBaseline()
+    {
+        try
+        {
+            if (!File.Exists(VanillaBaselineFilePath))
+                return false;
+            File.Delete(VanillaBaselineFilePath);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static ModVanillaBaselineSummary BuildAndSaveVanillaBaseline(string selectedPath, IProgress<string>? progress = null)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPath) || !Directory.Exists(selectedPath))
+            throw new DirectoryNotFoundException("找不到指定的乾淨資料夾。");
+
+        string appRootDir;
+        if (IdRegistryService.TryResolveDataTxt(selectedPath, out _, out string resolvedRoot))
+        {
+            appRootDir = resolvedRoot;
+        }
+        else
+        {
+            string? dir = selectedPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string dirName = Path.GetFileName(dir);
+            if (dirName.Equals("_res_data", StringComparison.OrdinalIgnoreCase) ||
+                dirName.Equals("data", StringComparison.OrdinalIgnoreCase))
+            {
+                dir = Directory.GetParent(dir)?.FullName ?? dir;
+            }
+            appRootDir = dir;
+        }
+
+        if (!ScanRootFolders.Any(f => Directory.Exists(Path.Combine(appRootDir, f))))
+            throw new InvalidOperationException("資料夾內找不到 _res_data / _res_pngs / _res_bg / mp3，請確認選擇的是 LF2R 的 app 資料夾。");
+
+        progress?.Report("正在盤點乾淨本體資源檔案...");
+        var diskFiles = ScanDiskInventory(appRootDir);
+        var entries = new List<ModVanillaFileEntry>(diskFiles.Count);
+
+        int idx = 0;
+        int total = diskFiles.Count;
+        foreach (var disk in diskFiles.Values.OrderBy(d => d.NormRel, StringComparer.OrdinalIgnoreCase))
+        {
+            idx++;
+            if (idx == 1 || idx % 40 == 0 || idx == total)
+                progress?.Report($"正在計算原版指紋 ({idx} / {total})：{disk.NormRel}");
+
+            string sha = ComputeSha256Hex(disk.FullPath);
+            entries.Add(new ModVanillaFileEntry(disk.NormRel, disk.SizeBytes, sha));
+        }
+
+        var baseline = new ModVanillaBaseline(DateTime.UtcNow, appRootDir, entries);
+        string? outDir = Path.GetDirectoryName(VanillaBaselineFilePath);
+        if (!string.IsNullOrEmpty(outDir))
+            Directory.CreateDirectory(outDir);
+
+        string json = JsonSerializer.Serialize(baseline, new JsonSerializerOptions { WriteIndented = false });
+        File.WriteAllText(VanillaBaselineFilePath, json, Utf8NoBom);
+
+        return new ModVanillaBaselineSummary(true, baseline.CreatedAtUtc, baseline.SourcePath, entries.Count);
+    }
+
+    private static string ComputeSha256Hex(string filePath)
+    {
+        using FileStream fs = File.OpenRead(filePath);
+        byte[] hash = SHA256.HashData(fs);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static ModVanillaStatus ComputeObjectVanillaStatus(
+        bool fileExists,
+        string? resolvedTxtPath,
+        IReadOnlyList<string> directAssetPaths,
+        Dictionary<string, ModVanillaStatus> assetVanillaByFullPath,
+        bool hasBaseline)
+    {
+        if (!hasBaseline)
+            return ModVanillaStatus.NoBaseline;
+
+        if (!fileExists || string.IsNullOrWhiteSpace(resolvedTxtPath))
+            return ModVanillaStatus.ModAdded;
+
+        var txtStatus = assetVanillaByFullPath.GetValueOrDefault(resolvedTxtPath, ModVanillaStatus.ModAdded);
+        if (txtStatus == ModVanillaStatus.ModAdded)
+            return ModVanillaStatus.ModAdded;
+
+        if (txtStatus == ModVanillaStatus.VanillaModified)
+            return ModVanillaStatus.VanillaModified;
+
+        foreach (string assetPath in directAssetPaths)
+        {
+            var st = assetVanillaByFullPath.GetValueOrDefault(assetPath, ModVanillaStatus.NoBaseline);
+            if (st is ModVanillaStatus.ModAdded or ModVanillaStatus.VanillaModified)
+                return ModVanillaStatus.VanillaModified;
+        }
+
+        return ModVanillaStatus.VanillaUnchanged;
+    }
 
     public static List<string> LoadWhitelist()
     {
@@ -112,11 +249,44 @@ public static class ModAnalyzerService
                 TotalWarningCount: 0,
                 TotalNameMismatchCount: 0,
                 UsedAssetCount: 0,
-                OrphanCount: 0);
+                OrphanCount: 0,
+                BaselineSummary: GetBaselineSummary());
         }
 
         progress?.Report("正在盤點資源目錄實檔...");
         var diskFilesByNormRel = ScanDiskInventory(appRootDir);
+        var baseline = LoadBaseline();
+        var baselineSummary = baseline == null
+            ? new ModVanillaBaselineSummary(false, null, string.Empty, 0)
+            : new ModVanillaBaselineSummary(true, baseline.CreatedAtUtc, baseline.SourcePath, baseline.Entries.Count);
+
+        var assetVanillaByFullPath = new Dictionary<string, ModVanillaStatus>(StringComparer.OrdinalIgnoreCase);
+        if (baseline != null)
+        {
+            progress?.Report("正在比對 Steam 原版基準指紋...");
+            var baselineMap = new Dictionary<string, ModVanillaFileEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in baseline.Entries)
+                baselineMap.TryAdd(entry.RelativePath, entry);
+
+            foreach (var disk in diskFilesByNormRel.Values)
+            {
+                if (!baselineMap.TryGetValue(disk.NormRel, out var baseEntry))
+                {
+                    assetVanillaByFullPath[disk.FullPath] = ModVanillaStatus.ModAdded;
+                }
+                else if (disk.SizeBytes != baseEntry.FileSizeBytes)
+                {
+                    assetVanillaByFullPath[disk.FullPath] = ModVanillaStatus.VanillaModified;
+                }
+                else
+                {
+                    string curHash = ComputeSha256Hex(disk.FullPath);
+                    assetVanillaByFullPath[disk.FullPath] = string.Equals(curHash, baseEntry.Sha256, StringComparison.OrdinalIgnoreCase)
+                        ? ModVanillaStatus.VanillaUnchanged
+                        : ModVanillaStatus.VanillaModified;
+                }
+            }
+        }
         var usageMap = new Dictionary<string, List<ModFileUsageRef>>(StringComparer.OrdinalIgnoreCase);
 
         void MarkUsed(string? fullPath, string sourceKind, string sourceName, string sourceFilePath, string detail)
@@ -160,6 +330,8 @@ public static class ModAnalyzerService
             MarkUsed(resolved, "系統設定", "_data.txt <file_editing>", dataTxtPath, feRel);
         }
 
+        var activeBgDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         // 1. 解析 <background> 及其所有背景圖層
         progress?.Report("正在掃描 <background> 與地圖圖層...");
         var bgEntries = Lf2rBgParser.ParseDataBackgrounds(dataTxtPath, includeCommented: false);
@@ -167,6 +339,8 @@ public static class ModAnalyzerService
         {
             string? bgTxtPath = ResolveBgTxtWithRealCase(bg.FilePath, appRootDir, diskFilesByNormRel);
             if (bgTxtPath == null) continue;
+            string? bgDir = Path.GetDirectoryName(bgTxtPath);
+            if (!string.IsNullOrEmpty(bgDir)) activeBgDirs.Add(bgDir);
 
             MarkUsed(bgTxtPath, "背景設定", $"BG {bg.Id}", dataTxtPath, bg.FilePath);
             try
@@ -245,6 +419,10 @@ public static class ModAnalyzerService
                 // 關卡解析異常不中斷總覽
             }
         }
+
+        // 2.5 掃描 app 頂層遊戲腳本 (.js / .html) 引用的系統音檔與圖資
+        progress?.Report("正在掃描遊戲主程式腳本引用...");
+        ScanEngineScriptReferences(appRootDir, diskFilesByNormRel, MarkUsed);
 
         // 3. 解析每個 <object>
         var parsedObjects = new List<WorkingObjectData>(rawObjects.Count);
@@ -508,10 +686,10 @@ public static class ModAnalyzerService
                         if (matchedSheet == null)
                         {
                             issues.Add(new ModHealthIssue(
-                                ModHealthSeverity.Error,
+                                ModHealthSeverity.Warning,
                                 "pic 越界",
                                 $"f{frame.Id}",
-                                $"pic {frame.Pic} 不在任何 file(start-end) 範圍內"));
+                                $"pic {frame.Pic} 不在任何 file(start-end) 範圍內（遊戲中將顯示空白）"));
                         }
                         else
                         {
@@ -520,7 +698,7 @@ public static class ModAnalyzerService
                             if (localIdx < 0 || localIdx >= maxSlots)
                             {
                                 issues.Add(new ModHealthIssue(
-                                    ModHealthSeverity.Error,
+                                    ModHealthSeverity.Warning,
                                     "pic 越界",
                                     $"f{frame.Id}",
                                     $"pic {frame.Pic} 超出 {matchedSheet.Path} 的 row×col ({maxSlots} 格) 上限"));
@@ -529,7 +707,7 @@ public static class ModAnalyzerService
                     }
 
                     // 影格跳轉斷鏈檢查
-                    CheckFrameJumpTarget(validFrameIds, frame.Id, "next", frame.Next, isOpponentFrame: false, issues);
+                    CheckFrameJumpTarget(validFrameIds, frame.Id, "next", Math.Abs(frame.Next), isOpponentFrame: false, issues);
 
                     if (frame.TransitionRefs != null)
                     {
@@ -717,6 +895,13 @@ public static class ModAnalyzerService
                 int warnCount = obj.Issues.Count(i => i.Severity == ModHealthSeverity.Warning);
                 int mismatchCount = obj.ConsistencyItems.Count(c => !c.IsAdvisoryOnly && !c.IsMatch);
 
+                var objVanillaStatus = ComputeObjectVanillaStatus(
+                    obj.FileExists,
+                    obj.ResolvedTxtPath,
+                    obj.DirectAssetPaths,
+                    assetVanillaByFullPath,
+                    baseline != null);
+
                 finalObjects.Add(new ModObjectSummary(
                     EntryIndex: obj.Raw.EntryIndex,
                     Id: obj.Raw.Id,
@@ -739,7 +924,8 @@ public static class ModAnalyzerService
                     IncomingRefs: incoming,
                     ErrorCount: errCount,
                     WarningCount: warnCount,
-                    NameMismatchCount: mismatchCount));
+                    NameMismatchCount: mismatchCount,
+                    VanillaStatus: objVanillaStatus));
             }
 
             // 6. 建立全實檔盤點清單與孤兒清單
@@ -751,7 +937,7 @@ public static class ModAnalyzerService
                 usageMap.TryGetValue(disk.NormRel, out var refs);
                 bool isUsed = refs != null && refs.Count > 0;
                 bool isWhitelisted = IsMatchWhitelist(disk.NormRel, whitelistRules);
-                string? systemNote = DetectSystemNote(disk.NormRel);
+                string? systemNote = DetectSystemNote(disk.NormRel, disk.FullPath, activeBgDirs);
 
                 allAssets.Add(new ModAssetInventoryItem(
                     RelativePath: disk.NormRel,
@@ -761,7 +947,8 @@ public static class ModAnalyzerService
                     IsUsed: isUsed,
                     IsWhitelisted: isWhitelisted,
                     SystemNote: systemNote,
-                    UsedByRefs: refs ?? (IReadOnlyList<ModFileUsageRef>)Array.Empty<ModFileUsageRef>()));
+                    UsedByRefs: refs ?? (IReadOnlyList<ModFileUsageRef>)Array.Empty<ModFileUsageRef>(),
+                    VanillaStatus: assetVanillaByFullPath.GetValueOrDefault(disk.FullPath, ModVanillaStatus.NoBaseline)));
             }
 
             var orphans = allAssets
@@ -789,7 +976,8 @@ public static class ModAnalyzerService
                 TotalWarningCount: totalWarn,
                 TotalNameMismatchCount: totalMismatch,
                 UsedAssetCount: usedCount,
-                OrphanCount: orphans.Count);
+                OrphanCount: orphans.Count,
+                BaselineSummary: baselineSummary);
         }
         finally
         {
@@ -1584,27 +1772,24 @@ public static class ModAnalyzerService
         }
     }
 
-    private static void CheckFrameJumpTarget(
-        HashSet<int> validFrameIds,
-        int sourceFrameId,
-        string refLabel,
-        int targetFrameId,
-        bool isOpponentFrame,
-        List<ModHealthIssue> issues)
-    {
-        if (ReservedJumpIds.Contains(targetFrameId))
-            return;
-
-        if (targetFrameId < 0)
-            return;
-
-        if (!validFrameIds.Contains(targetFrameId))
+        private static void CheckFrameJumpTarget(
+            HashSet<int> validFrameIds,
+            int sourceFrameId,
+            string refLabel,
+            int targetFrameId,
+            bool isOpponentFrame,
+            List<ModHealthIssue> issues)
         {
-            if (isOpponentFrame)
+            if (targetFrameId <= 0 || targetFrameId == 999 || targetFrameId == 1000 || targetFrameId is >= 1200 and <= 1299)
+            return;
+
+            if (!validFrameIds.Contains(targetFrameId))
             {
-                issues.Add(new ModHealthIssue(
-                    ModHealthSeverity.Warning,
-                    "影格斷鏈",
+                if (isOpponentFrame)
+                {
+                    issues.Add(new ModHealthIssue(
+                        ModHealthSeverity.Warning,
+                        "影格斷鏈",
                     $"f{sourceFrameId}",
                     $"{refLabel} 指向對方動作影格 {targetFrameId}（本檔未定義，請確認目標角色是否有 f{targetFrameId}）"));
             }
@@ -1934,8 +2119,15 @@ public static class ModAnalyzerService
         return false;
     }
 
-    private static string? DetectSystemNote(string normRelPath)
+    private static string? DetectSystemNote(string normRelPath, string fullPath, HashSet<string> activeBgDirs)
     {
+        string ext = Path.GetExtension(normRelPath);
+        if (ext.Equals(".ico", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".icns", StringComparison.OrdinalIgnoreCase))
+        {
+            return "系統應用程式圖示 (Icon)";
+        }
+
         if (normRelPath.StartsWith("mp3/", StringComparison.OrdinalIgnoreCase))
         {
             string stem = Path.GetFileNameWithoutExtension(normRelPath);
@@ -1943,6 +2135,9 @@ public static class ModAnalyzerService
             if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) && num is >= 1 and <= 99)
                 return "系統共用音效 (001~099)";
         }
+
+        if (normRelPath.StartsWith("_res_pngs/global/", StringComparison.OrdinalIgnoreCase))
+            return "系統全域 UI / 背景圖資 (global)";
 
         if (normRelPath.StartsWith("_res_pngs/sys/", StringComparison.OrdinalIgnoreCase))
         {
@@ -1956,7 +2151,172 @@ public static class ModAnalyzerService
             }
         }
 
+        if (normRelPath.StartsWith("_res_bg/", StringComparison.OrdinalIgnoreCase))
+        {
+            string? dir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(dir) && activeBgDirs.Contains(dir))
+            {
+                string fn = Path.GetFileName(normRelPath);
+                if (fn.Equals("bg.txt", StringComparison.OrdinalIgnoreCase) ||
+                    fn.Contains("_x1.", StringComparison.OrdinalIgnoreCase) ||
+                    fn.Contains("_x2.", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "同背景目錄低畫質／備用圖資";
+                }
+            }
+        }
+
         return null;
+    }
+
+    private static readonly HashSet<string> EngineScriptExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".js", ".mjs", ".cjs", ".html", ".htm"
+    };
+
+    private static void ScanEngineScriptReferences(
+        string appRootDir,
+        Dictionary<string, DiskAssetInfo> diskFilesByNormRel,
+        Action<string?, string, string, string, string> markUsed)
+    {
+        var scriptFiles = EnumerateRootEngineScripts(appRootDir);
+        if (scriptFiles.Count == 0)
+            return;
+
+        foreach (string scriptPath in scriptFiles)
+        {
+            string scriptName = Path.GetFileName(scriptPath);
+            HashSet<string> tokens;
+            try
+            {
+                string content = File.ReadAllText(scriptPath, Encoding.UTF8);
+                tokens = ExtractQuotedScriptTokens(content);
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (tokens.Count == 0) continue;
+
+            var normalizedTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string t in tokens)
+            {
+                string norm = t.Replace('\\', '/').Trim();
+                while (norm.StartsWith("./", StringComparison.Ordinal))
+                    norm = norm[2..];
+                norm = norm.TrimStart('/');
+                if (norm.Length >= 3)
+                    normalizedTokens.Add(norm);
+            }
+
+            foreach (var disk in diskFilesByNormRel.Values)
+            {
+                string rel = disk.NormRel;
+                string relNoExt = StripExtension(rel);
+                int firstSlash = rel.IndexOf('/');
+                string subRel = firstSlash >= 0 ? rel[(firstSlash + 1)..] : rel;
+                string subRelNoExt = StripExtension(subRel);
+                string fileName = Path.GetFileName(rel);
+
+                string? matchedHit = null;
+                if (normalizedTokens.Contains(rel)) matchedHit = rel;
+                else if (relNoExt.Contains('/') && normalizedTokens.Contains(relNoExt)) matchedHit = relNoExt;
+                else if (subRel.Contains('/') && normalizedTokens.Contains(subRel)) matchedHit = subRel;
+                else if (subRelNoExt.Contains('/') && normalizedTokens.Contains(subRelNoExt)) matchedHit = subRelNoExt;
+                else if (normalizedTokens.Contains(fileName)) matchedHit = fileName;
+
+                if (matchedHit != null)
+                {
+                    markUsed(disk.FullPath, "遊戲引擎", scriptName, scriptPath, $"腳本引用：\"{matchedHit}\"");
+                }
+            }
+        }
+    }
+
+    private static List<string> EnumerateRootEngineScripts(string appRootDir)
+    {
+        var results = new List<string>();
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(appRootDir, "*.*", SearchOption.TopDirectoryOnly))
+            {
+                string ext = Path.GetExtension(file);
+                if (!EngineScriptExtensions.Contains(ext))
+                    continue;
+
+                string fn = Path.GetFileName(file);
+                if (fn.Equals("mod_converter.js", StringComparison.OrdinalIgnoreCase) ||
+                    fn.Contains("備份", StringComparison.OrdinalIgnoreCase) ||
+                    fn.Contains("backup", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var info = new FileInfo(file);
+                if (info.Length <= 32 * 1024 * 1024)
+                    results.Add(file);
+            }
+        }
+        catch
+        {
+            // 略過讀取失敗
+        }
+
+        return results;
+    }
+
+    private static HashSet<string> ExtractQuotedScriptTokens(string text)
+    {
+        var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int len = text.Length;
+
+        for (int i = 0; i < len; i++)
+        {
+            char quote = text[i];
+            if (quote is not ('"' or '\'' or '`'))
+                continue;
+
+            int start = i + 1;
+            int j = start;
+            int limit = Math.Min(len, start + 180);
+            bool closed = false;
+
+            while (j < limit)
+            {
+                char ch = text[j];
+                if (ch == '\\')
+                {
+                    j += 2;
+                    continue;
+                }
+                if (ch == quote)
+                {
+                    closed = true;
+                    break;
+                }
+                if (ch is '\r' or '\n' or ';' or '{' or '}' or '<' or '>' or '=' or '[' or ']' or '?' or '*')
+                    break;
+                j++;
+            }
+
+            if (closed && j > start)
+            {
+                string raw = text.Substring(start, j - start).Trim();
+                if (raw.Length >= 3)
+                    tokens.Add(raw);
+                i = j;
+            }
+        }
+
+        return tokens;
+    }
+
+    private static string StripExtension(string path)
+    {
+        int slash = path.LastIndexOf('/');
+        int dot = path.LastIndexOf('.');
+        return dot > slash ? path[..dot] : path;
     }
 
     private static List<string> ParseFileEditingEntries(string[] lines)

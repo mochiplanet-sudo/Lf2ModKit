@@ -93,6 +93,7 @@ public partial class ModAnalyzerView : UserControl
 
         _isInitialized = true;
         SwitchPage(ViewPage.Welcome, pushHistory: false);
+        RefreshBaselineUiState();
 
         Unloaded += (_, _) =>
         {
@@ -197,6 +198,7 @@ public partial class ModAnalyzerView : UserControl
         UpdateCatalogSelectedCount();
         ApplyAuditFilter();
         RefreshWhitelistGrid();
+        RefreshBaselineUiState();
 
         if (!targetPage.Equals(ViewPage.Welcome) && targetPage == ViewPage.ObjectGraph && targetObjId.HasValue && _objectById.TryGetValue(targetObjId.Value, out var matchedObj))
         {
@@ -295,6 +297,7 @@ public partial class ModAnalyzerView : UserControl
         string keyword = TxtCatalogSearch.Text.Trim();
         string typeTag = (CmbCatalogType.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "all";
         bool onlyIssues = ChkCatalogOnlyIssues.IsChecked == true;
+        bool onlyModChanged = ChkCatalogOnlyModChanged.IsEnabled && ChkCatalogOnlyModChanged.IsChecked == true;
 
         IEnumerable<CatalogCardVm> query = _allCatalogCards;
 
@@ -309,6 +312,8 @@ public partial class ModAnalyzerView : UserControl
 
         if (onlyIssues)
             query = query.Where(c => c.Summary.HasIssues);
+        if (onlyModChanged)
+            query = query.Where(c => c.Summary.IsModChangedOrAdded);
 
         if (!string.IsNullOrEmpty(keyword))
         {
@@ -1057,6 +1062,7 @@ public partial class ModAnalyzerView : UserControl
         string keyword = TxtAuditSearch.Text.Trim();
         bool orphanMode = RbAuditOrphans.IsChecked == true;
         bool hideSystem = ChkAuditHideSystem.IsChecked == true;
+        bool hideVanilla = ChkAuditHideVanilla.Visibility == Visibility.Visible && ChkAuditHideVanilla.IsChecked == true;
 
         IEnumerable<AuditFileRowVm> query = _allAuditRows;
         if (orphanMode)
@@ -1064,6 +1070,8 @@ public partial class ModAnalyzerView : UserControl
             query = query.Where(a => !a.Item.IsUsed && !a.Item.IsWhitelisted);
             if (hideSystem)
                 query = query.Where(a => string.IsNullOrEmpty(a.Item.SystemNote));
+            if (hideVanilla)
+                query = query.Where(a => a.Item.VanillaStatus != ModVanillaStatus.VanillaUnchanged);
         }
 
         if (!string.IsNullOrEmpty(keyword))
@@ -1080,6 +1088,13 @@ public partial class ModAnalyzerView : UserControl
             GridAuditFiles.SelectedIndex = 0;
         else if (list.Count == 0)
             BindSelectedAuditFile(null);
+        
+        if (_report != null)
+        {
+            RbAuditOrphans.Content = orphanMode
+                ? $"只看孤兒 ({list.Count}/{_report.OrphanCount})"
+                : $"只看孤兒 ({_report.OrphanCount})";
+        }
     }
 
     private void GridAuditFiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1101,7 +1116,8 @@ public partial class ModAnalyzerView : UserControl
         }
 
         var item = row.Item;
-        TxtAuditFileTitle.Text = $"{item.RelativePath}  ({item.SizeDisplay} · {item.StatusBadge})";
+        string vanillaTag = string.IsNullOrEmpty(item.VanillaStatusLabel) ? string.Empty : $" · {item.VanillaStatusLabel}";
+        TxtAuditFileTitle.Text = $"{item.RelativePath}  ({item.SizeDisplay} · {item.StatusBadge}{vanillaTag})";
         BtnAuditToggleWhitelist.IsEnabled = true;
         BtnAuditToggleWhitelist.Content = item.IsWhitelisted ? "移出白名單" : "加入白名單";
         BtnAuditOpenFolder.IsEnabled = File.Exists(item.FullPath);
@@ -1138,9 +1154,10 @@ public partial class ModAnalyzerView : UserControl
             : (asset.IsWhitelisted ? BrushStageNodeBorder : BrushWarnBorder);
         Brush centerBg = asset.IsUsed ? typeBg : BrushMainNodeCardBg;
 
+        string centerVanillaTag = string.IsNullOrEmpty(asset.VanillaStatusLabel) ? string.Empty : $" · {asset.VanillaStatusLabel}";
         var centerCard = BuildSmallGraphCard(
             title: asset.FileName,
-            subtitle: $"{kindTag} · {asset.StatusBadge} · {asset.SizeDisplay}",
+            subtitle: $"{kindTag} · {asset.StatusBadge}{centerVanillaTag} · {asset.SizeDisplay}",
             thumb: imgThumb,
             borderBrush: centerBorder,
             bgBrush: centerBg,
@@ -1371,6 +1388,8 @@ public partial class ModAnalyzerView : UserControl
         BtnApplyRename.IsEnabled = false;
 
         OverlayRename.Visibility = Visibility.Visible;
+
+        RenameOverlayBanner.Visibility = Visibility.Collapsed;
     }
 
     private void BtnPreviewRename_Click(object sender, RoutedEventArgs e)
@@ -1399,6 +1418,8 @@ public partial class ModAnalyzerView : UserControl
             SetStatusSuccess(plan.Summary);
         else
             SetStatusWarning(plan.Summary);
+        
+        ShowInlineBanner(RenameOverlayBanner, TxtRenameOverlayBanner, plan.Summary, isSuccess: plan.CanExecute);
     }
 
     private void BtnRenameGraphFit_Click(object sender, RoutedEventArgs e)
@@ -1585,7 +1606,7 @@ public partial class ModAnalyzerView : UserControl
         var plan = ModAnalyzerEditService.BuildRenamePlan(_report, req);
         if (!plan.CanExecute)
         {
-            SetStatusWarning(plan.Summary);
+            ShowInlineBanner(RenameOverlayBanner, TxtRenameOverlayBanner, plan.Summary);
             return;
         }
 
@@ -1616,7 +1637,7 @@ public partial class ModAnalyzerView : UserControl
 
         if (!res.Success)
         {
-            SetStatusError(res.Message);
+            ShowInlineBanner(RenameOverlayBanner, TxtRenameOverlayBanner, res.Message, isError: true);
             return;
         }
 
@@ -1676,9 +1697,14 @@ public partial class ModAnalyzerView : UserControl
         TxtExportOverlayTitle.Text = exportAll ? "匯出完整乾淨包" : "匯出指定物件與連帶依賴";
         TxtExportOverlayDesc.Text = desc;
         PanelExportPartialOptions.Visibility = exportAll ? Visibility.Collapsed : Visibility.Visible;
-        TxtExportResultDetail.Visibility = Visibility.Collapsed;
+        bool hasBaseline = _report?.BaselineSummary?.HasBaseline == true;
+        ChkExcludeUnchangedVanilla.Visibility = hasBaseline ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasBaseline)
+            ChkExcludeUnchangedVanilla.IsChecked = false;
+        PanelExportResultDetail.Visibility = Visibility.Collapsed;
         BtnOpenExportOutput.IsEnabled = !string.IsNullOrWhiteSpace(_lastExportDir) && Directory.Exists(_lastExportDir);
         OverlayExport.Visibility = Visibility.Visible;
+        ExportOverlayBanner.Visibility = Visibility.Collapsed;
     }
 
     private void BtnCloseExportOverlay_Click(object sender, RoutedEventArgs e)
@@ -1703,7 +1729,7 @@ public partial class ModAnalyzerView : UserControl
         string targetDir = TxtExportTargetDir.Text.Trim();
         if (string.IsNullOrWhiteSpace(targetDir))
         {
-            SetStatusWarning("請先指定匯出目標資料夾。");
+            ShowInlineBanner(ExportOverlayBanner, TxtExportOverlayBanner, "請先指定匯出目標資料夾。");
             return;
         }
 
@@ -1726,7 +1752,8 @@ public partial class ModAnalyzerView : UserControl
             ExportAllActive: _exportModeIsAll,
             SelectedObjectEntryIndices: _exportTargetIndices,
             GenerateAnnotatedDataTxt: ChkGenerateAnnotatedDataTxt.IsChecked == true,
-            DeleteExclusiveSourceAfterExport: deleteExclusive);
+            DeleteExclusiveSourceAfterExport: deleteExclusive,
+            ExcludeUnchangedVanillaFiles: ChkExcludeUnchangedVanilla.Visibility == Visibility.Visible && ChkExcludeUnchangedVanilla.IsChecked == true);
 
         SetLoading(true, "正在複製檔案與產生資料...");
         ModExportResult res;
@@ -1750,19 +1777,48 @@ public partial class ModAnalyzerView : UserControl
 
         if (res.RetainedSharedNotes.Count > 0)
         {
-            TxtExportResultDetail.Text = "因仍被其他項目共用或受白名單保護而保留未刪：\n• " +
-                string.Join("\n• ", res.RetainedSharedNotes.Take(10)) +
-                (res.RetainedSharedNotes.Count > 10 ? $"\n...另有 {res.RetainedSharedNotes.Count - 10} 項" : string.Empty);
-            TxtExportResultDetail.Visibility = Visibility.Visible;
+            TxtExportRetainedHeader.Text = $"因仍被其他項目共用或受白名單保護而保留未刪（共 {res.RetainedSharedNotes.Count} 項）：";
+            TxtExportResultDetail.Text = "• " + string.Join("\n• ", res.RetainedSharedNotes);
+            PanelExportResultDetail.Visibility = Visibility.Visible;
         }
         else
         {
-            TxtExportResultDetail.Visibility = Visibility.Collapsed;
+            PanelExportResultDetail.Visibility = Visibility.Collapsed;
         }
 
         if (deleteExclusive)
             await RunScanAsync(_report.AppRootDir, keepPage: false);
 
+        SetStatusSuccess(res.Message);
+
+        if (!res.Success)
+        {
+            StatusBannerHelper.SetError(ExportOverlayBanner, TxtExportOverlayBanner, res.Message);
+            ExportOverlayBanner.Visibility = Visibility.Visible;
+            SetStatusError(res.Message);
+            return;
+        }
+
+        _lastExportDir = res.OutputDir;
+        BtnOpenExportOutput.IsEnabled = Directory.Exists(_lastExportDir);
+
+        if (res.RetainedSharedNotes.Count > 0)
+        {
+            TxtExportRetainedHeader.Text = $"因仍被其他項目共用或受白名單保護而保留未刪（共 {res.RetainedSharedNotes.Count} 項）：";
+            TxtExportResultDetail.Text = "• " + string.Join("\n• ", res.RetainedSharedNotes);
+            PanelExportResultDetail.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PanelExportResultDetail.Visibility = Visibility.Collapsed;
+        }
+
+        if (deleteExclusive)
+            await RunScanAsync(_report.AppRootDir, keepPage: false);
+
+        StatusBannerHelper.SetSuccess(ExportOverlayBanner, TxtExportOverlayBanner, res.Message);
+        ExportOverlayBanner.Visibility = Visibility.Visible;
+        SaveFeedbackHelper.ShowSavedFeedback(BtnExecuteExport, "已匯出!", 2400);
         SetStatusSuccess(res.Message);
     }
 
@@ -1776,6 +1832,7 @@ public partial class ModAnalyzerView : UserControl
 
     private void BtnAuditManageWhitelist_Click(object sender, RoutedEventArgs e)
     {
+        WhitelistOverlayBanner.Visibility = Visibility.Collapsed;
         RefreshWhitelistGrid();
         OverlayWhitelist.Visibility = Visibility.Visible;
     }
@@ -1802,11 +1859,11 @@ public partial class ModAnalyzerView : UserControl
                 await RunScanAsync(_report.AppRootDir, keepPage: true);
             else
                 RefreshWhitelistGrid();
-            SetStatusSuccess($"已新增白名單規則：{rule}");
+            ShowInlineBanner(WhitelistOverlayBanner, TxtWhitelistOverlayBanner, $"已新增白名單規則：{rule}", isSuccess: true);
         }
         else
         {
-            SetStatusWarning("規則已存在或格式無效。");
+            ShowInlineBanner(WhitelistOverlayBanner, TxtWhitelistOverlayBanner, "規則已存在或格式無效。");
         }
     }
 
@@ -1819,8 +1876,104 @@ public partial class ModAnalyzerView : UserControl
                 await RunScanAsync(_report.AppRootDir, keepPage: true);
             else
                 RefreshWhitelistGrid();
-            SetStatusSuccess($"已移除白名單規則：{rule}");
+            ShowInlineBanner(WhitelistOverlayBanner, TxtWhitelistOverlayBanner, $"已移除白名單規則：{rule}", isSuccess: true);
         }
+    }
+
+    // === 浮層 5：Steam 原版基準指紋 ===
+
+    private void RefreshBaselineUiState()
+    {
+        var summary = ModAnalyzerService.GetBaselineSummary();
+        bool has = summary.HasBaseline;
+
+        if (has)
+        {
+            string localTime = summary.CreatedAtUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "-";
+            TxtBaselineStatus.Text = $"已建立原版基準：共收錄 {summary.FileCount} 個原版檔案\n建立時間：{localTime}\n來源路徑：{summary.SourcePath}";
+            BtnOpenBaseline.Content = $"原版基準 ({summary.FileCount})";
+            BtnWelcomeBaseline.Content = $"更新 Steam 原版基準 ({summary.FileCount} 檔)...";
+        }
+        else
+        {
+            TxtBaselineStatus.Text = "尚未建立 Steam 原版基準。";
+            BtnOpenBaseline.Content = "原版基準...";
+            BtnWelcomeBaseline.Content = "先設定 Steam 原版基準...";
+        }
+
+        BtnClearBaseline.IsEnabled = has;
+        ChkCatalogOnlyModChanged.IsEnabled = has;
+        ChkCatalogOnlyModChanged.ToolTip = has ? "只顯示相較於 Steam 原版有新增或修改的物件" : "需先設定 Steam 原版基準";
+        if (!has) ChkCatalogOnlyModChanged.IsChecked = false;
+
+        ChkAuditHideVanilla.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        ChkExcludeUnchangedVanilla.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BtnOpenBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshBaselineUiState();
+        OverlayBaseline.Visibility = Visibility.Visible;
+        BaselineOverlayBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void BtnCloseBaselineOverlay_Click(object sender, RoutedEventArgs e)
+    {
+        OverlayBaseline.Visibility = Visibility.Collapsed;
+    }
+
+    private async void BtnBuildBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog
+        {
+            Title = "選擇乾淨未改動的 Steam 原版 resources\\app 資料夾"
+        };
+
+        if (dlg.ShowDialog() != true)
+            return;
+
+        SetLoading(true, "正在計算 Steam 原版檔案指紋...");
+        ModVanillaBaselineSummary summary;
+        try
+        {
+            var progress = new Progress<string>(msg => TxtLoadingMessage.Text = msg);
+            summary = await Task.Run(() => ModAnalyzerService.BuildAndSaveVanillaBaseline(dlg.FolderName, progress));
+        }
+        catch (Exception ex)
+        {
+            SetLoading(false);
+            ShowInlineBanner(BaselineOverlayBanner, TxtBaselineOverlayBanner, $"建立基準失敗：{ex.Message}", isError: true);
+            return;
+        }
+        finally
+        {
+            SetLoading(false);
+        }
+
+        RefreshBaselineUiState();
+
+        if (_report != null && _report.IsValid)
+            await RunScanAsync(_report.AppRootDir, keepPage: true);
+
+        ShowInlineBanner(BaselineOverlayBanner, TxtBaselineOverlayBanner, $"Steam 原版基準已建立：共收錄 {summary.FileCount} 個檔案。", isSuccess: true);
+    }
+
+    private async void BtnClearBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = MessageBox.Show(
+            "確定要清除本機保存的 Steam 原版基準指紋嗎？",
+            "清除基準確認",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        ModAnalyzerService.ClearBaseline();
+        RefreshBaselineUiState();
+
+        if (_report != null && _report.IsValid)
+            await RunScanAsync(_report.AppRootDir, keepPage: true);
+
+        ShowInlineBanner(BaselineOverlayBanner, TxtBaselineOverlayBanner, "已清除 Steam 原版基準指紋。", isSuccess: true);
     }
 
     // === 畫布平移縮放事件轉發 ===
@@ -1860,6 +2013,14 @@ public partial class ModAnalyzerView : UserControl
     {
         StatusBannerHelper.SetError(StatusBanner, TxtStatus, msg);
         StatusBanner.Visibility = Visibility.Visible;
+    }
+
+    private static void ShowInlineBanner(Border banner, TextBlock textBlock, string msg, bool isError = false, bool isSuccess = false)
+    {
+        if (isError) StatusBannerHelper.SetError(banner, textBlock, msg);
+        else if (isSuccess) StatusBannerHelper.SetSuccess(banner, textBlock, msg);
+        else StatusBannerHelper.SetWarning(banner, textBlock, msg);
+        banner.Visibility = Visibility.Visible;
     }
 
     private static BitmapImage? LoadThumbnail(byte[]? bytes) =>
@@ -2057,7 +2218,9 @@ public partial class ModAnalyzerView : UserControl
         private bool _isSelected;
 
         public ModAssetInventoryItem Item { get; }
-        public string StatusBadge => Item.StatusBadge;
+        public string StatusBadge => string.IsNullOrEmpty(Item.VanillaStatusLabel) || Item.VanillaStatus == ModVanillaStatus.VanillaUnchanged
+            ? Item.StatusBadge
+            : $"{Item.StatusBadge}·{Item.VanillaStatusLabel}";
         public string RelativePath => Item.RelativePath;
         public string UsageTooltip => Item.UsageTooltip;
 

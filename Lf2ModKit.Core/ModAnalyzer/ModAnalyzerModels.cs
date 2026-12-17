@@ -8,6 +8,33 @@ public enum ModHealthSeverity
     Error
 }
 
+public enum ModVanillaStatus
+{
+    NoBaseline,
+    ModAdded,
+    VanillaModified,
+    VanillaUnchanged
+}
+
+public sealed record ModVanillaFileEntry(
+    string RelativePath,
+    long FileSizeBytes,
+    string Sha256
+);
+
+public sealed record ModVanillaBaseline(
+    DateTime CreatedAtUtc,
+    string SourcePath,
+    IReadOnlyList<ModVanillaFileEntry> Entries
+);
+
+public sealed record ModVanillaBaselineSummary(
+    bool HasBaseline,
+    DateTime? CreatedAtUtc,
+    string SourcePath,
+    int FileCount
+);
+
 public sealed record ModHealthIssue(
     ModHealthSeverity Severity,
     string Category,
@@ -48,7 +75,8 @@ public sealed record ModAssetInventoryItem(
     bool IsUsed,
     bool IsWhitelisted,
     string? SystemNote,
-    IReadOnlyList<ModFileUsageRef> UsedByRefs
+    IReadOnlyList<ModFileUsageRef> UsedByRefs,
+    ModVanillaStatus VanillaStatus = ModVanillaStatus.NoBaseline
 )
 {
     public string FileName => Path.GetFileName(FullPath);
@@ -58,6 +86,14 @@ public sealed record ModAssetInventoryItem(
         < 1024 => $"{FileSizeBytes} B",
         < 1024 * 1024 => $"{FileSizeBytes / 1024.0:0.0} KB",
         _ => $"{FileSizeBytes / (1024.0 * 1024.0):0.00} MB"
+    };
+
+    public string VanillaStatusLabel => VanillaStatus switch
+    {
+        ModVanillaStatus.ModAdded => "Mod新增",
+        ModVanillaStatus.VanillaModified => "原版已改",
+        ModVanillaStatus.VanillaUnchanged => "原版未改",
+        _ => string.Empty
     };
 
     public string StatusBadge
@@ -88,14 +124,15 @@ public sealed record ModAssetInventoryItem(
     {
         get
         {
+            string vanillaTag = string.IsNullOrEmpty(VanillaStatusLabel) ? string.Empty : $"[{VanillaStatusLabel}] ";
             if (UsedByRefs.Count == 0)
-                return string.IsNullOrEmpty(SystemNote) ? FullPath : $"{SystemNote}\n{FullPath}";
+                return vanillaTag + (string.IsNullOrEmpty(SystemNote) ? FullPath : $"{SystemNote}\n{FullPath}");
 
             var lines = UsedByRefs
                 .Take(15)
                 .Select(r => $"[{r.SourceKind}] {r.SourceName} — {r.Detail}");
             string suffix = UsedByRefs.Count > 15 ? $"\n...另有 {UsedByRefs.Count - 15} 處" : string.Empty;
-            return string.Join("\n", lines) + suffix;
+            return vanillaTag + string.Join("\n", lines) + suffix;
         }
     }
 }
@@ -125,7 +162,7 @@ public sealed record ModOidDepNode(
         get
         {
             string act = ActionFrameId.HasValue ? $"action {ActionFrameId.Value}" : "預設 f0";
-            string cycle = IsCycle ? "｜循環參照" : string.Empty;
+            string cycle = IsCycle ? "｜循環" : string.Empty;
             return $"f{SourceFrameId} 呼叫 → {act}{cycle}";
         }
     }
@@ -208,10 +245,20 @@ public sealed record ModObjectSummary(
     IReadOnlyList<ModReverseRefItem> IncomingRefs,
     int ErrorCount,
     int WarningCount,
-    int NameMismatchCount
+    int NameMismatchCount,
+    ModVanillaStatus VanillaStatus = ModVanillaStatus.NoBaseline
 )
 {
     public bool HasIssues => ErrorCount > 0 || WarningCount > 0 || NameMismatchCount > 0;
+    public bool IsModChangedOrAdded => VanillaStatus is ModVanillaStatus.ModAdded or ModVanillaStatus.VanillaModified;
+
+    public string VanillaStatusLabel => VanillaStatus switch
+    {
+        ModVanillaStatus.ModAdded => "Mod新增",
+        ModVanillaStatus.VanillaModified => "原版已改",
+        ModVanillaStatus.VanillaUnchanged => "原版未改",
+        _ => string.Empty
+    };
 
     public string IssueSummaryBadge
     {
@@ -245,7 +292,8 @@ public sealed record ModScanReport(
     int TotalWarningCount,
     int TotalNameMismatchCount,
     int UsedAssetCount,
-    int OrphanCount
+    int OrphanCount,
+    ModVanillaBaselineSummary? BaselineSummary = null
 );
 
 public sealed record ModRenameRequest(
@@ -296,7 +344,8 @@ public sealed record ModExportRequest(
     bool ExportAllActive,
     IReadOnlyList<int> SelectedObjectEntryIndices,
     bool GenerateAnnotatedDataTxt,
-    bool DeleteExclusiveSourceAfterExport
+    bool DeleteExclusiveSourceAfterExport,
+    bool ExcludeUnchangedVanillaFiles = false
 );
 
 public sealed record ModExportResult(

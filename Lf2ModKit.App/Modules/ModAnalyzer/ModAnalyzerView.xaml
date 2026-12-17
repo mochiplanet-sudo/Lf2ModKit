@@ -58,6 +58,11 @@
                             Padding="10,4"
                             Margin="0,0,6,0"
                             Click="BtnGoFileAudit_Click"/>
+                    <Button x:Name="BtnOpenBaseline"
+                            Content="原版基準..."
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            Click="BtnOpenBaseline_Click"/>
                     <Button x:Name="BtnSwitchFolder"
                             Content="換資料夾..."
                             Padding="10,4"
@@ -108,6 +113,11 @@
                             FontSize="14"
                             HorizontalAlignment="Center"
                             Click="BtnSelectFolder_Click"/>
+                    <Button x:Name="BtnWelcomeBaseline"
+                            Content="先設定 Steam 原版基準..."
+                            Padding="12,5"
+                            Margin="0,12,0,0"
+                            Click="BtnOpenBaseline_Click"/>
                     <TextBlock Text="也可直接將資料夾拖放至此視窗"
                                Foreground="#7E7E8A"
                                FontSize="12"
@@ -152,6 +162,14 @@
                               Content="只看異常"
                               VerticalAlignment="Center"
                               Margin="0,2,14,2"
+                              Checked="CatalogFilter_Changed"
+                              Unchecked="CatalogFilter_Changed"/>
+                    <CheckBox x:Name="ChkCatalogOnlyModChanged"
+                              Content="只看 Mod 新增／已改"
+                              VerticalAlignment="Center"
+                              Margin="0,2,14,2"
+                              IsEnabled="False"
+                              ToolTip="需先設定 Steam 原版基準"
                               Checked="CatalogFilter_Changed"
                               Unchecked="CatalogFilter_Changed"/>
                     <CheckBox x:Name="ChkCatalogMultiSelect"
@@ -407,9 +425,16 @@
                                 Visibility="Collapsed"
                                 Margin="0,0,0,6">
                         <CheckBox x:Name="ChkAuditHideSystem"
-                                  Content="隱藏系統建議檔 (001~099 mp3 / UI)"
+                                  Content="隱藏系統建議檔 (001~099 / global / 備用背景)"
                                   IsChecked="True"
                                   Margin="0,0,0,6"
+                                  Checked="AuditFilter_Changed"
+                                  Unchecked="AuditFilter_Changed"/>
+                        <CheckBox x:Name="ChkAuditHideVanilla"
+                                  Content="隱藏未改動 Steam 原版檔"
+                                  IsChecked="True"
+                                  Margin="0,0,0,6"
+                                  Visibility="Collapsed"
                                   Checked="AuditFilter_Changed"
                                   Unchecked="AuditFilter_Changed"/>
                         <WrapPanel>
@@ -689,6 +714,16 @@
                                     Click="BtnApplyRename_Click"/>
                         </WrapPanel>
 
+                        <Border x:Name="RenameOverlayBanner"
+                                CornerRadius="4"
+                                Padding="8,6"
+                                Margin="0,8,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="TxtRenameOverlayBanner"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap"/>
+                        </Border>
+
                         <Border x:Name="RenameConflictBanner"
                                 Background="#3C2F16"
                                 BorderBrush="#8C6720"
@@ -788,7 +823,11 @@
                                 Margin="0,0,0,4"
                                 Click="BtnBrowseExportDir_Click"/>
                     </WrapPanel>
-
+                    <CheckBox x:Name="ChkExcludeUnchangedVanilla"
+                              Content="排除未改動的 Steam 原版檔（只出 Mod 差分包）"
+                              IsChecked="False"
+                              Margin="0,0,0,8"
+                              Visibility="Collapsed"/>
                     <StackPanel x:Name="PanelExportPartialOptions" Margin="0,0,0,10">
                         <CheckBox x:Name="ChkGenerateAnnotatedDataTxt"
                                   Content="產生含本體貼回標註的精簡版 _data.txt"
@@ -799,11 +838,36 @@
                                   IsChecked="False"/>
                     </StackPanel>
 
-                    <TextBlock x:Name="TxtExportResultDetail"
-                               Foreground="#FFD38A"
-                               TextWrapping="Wrap"
-                               Margin="0,0,0,10"
-                               Visibility="Collapsed"/>
+                    <Border x:Name="ExportOverlayBanner"
+                            CornerRadius="4"
+                            Padding="10,7"
+                            Margin="0,0,0,10"
+                            Visibility="Collapsed">
+                        <TextBlock x:Name="TxtExportOverlayBanner"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"/>
+                    </Border>
+
+                    <StackPanel x:Name="PanelExportResultDetail"
+                                Margin="0,0,0,10"
+                                Visibility="Collapsed">
+                        <TextBlock x:Name="TxtExportRetainedHeader"
+                                   Foreground="#FFD38A"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,6"/>
+                        <Border Background="#18181D"
+                                BorderBrush="#333337"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="8"
+                                MaxHeight="200">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <TextBlock x:Name="TxtExportResultDetail"
+                                           Foreground="#FFD38A"
+                                           TextWrapping="Wrap"/>
+                            </ScrollViewer>
+                        </Border>
+                    </StackPanel>
 
                     <WrapPanel HorizontalAlignment="Right">
                         <Button x:Name="BtnOpenExportOutput"
@@ -833,11 +897,12 @@
                     CornerRadius="8"
                     Padding="14"
                     MaxWidth="560"
-                    MaxHeight="420"
+                    MaxHeight="440"
                     Margin="24"
                     VerticalAlignment="Center">
                 <Grid>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -867,8 +932,19 @@
                                 Click="BtnRemoveWhitelistRule_Click"/>
                     </WrapPanel>
 
+                    <Border x:Name="WhitelistOverlayBanner"
+                            Grid.Row="2"
+                            CornerRadius="4"
+                            Padding="8,6"
+                            Margin="0,0,0,8"
+                            Visibility="Collapsed">
+                        <TextBlock x:Name="TxtWhitelistOverlayBanner"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"/>
+                    </Border>
+
                     <DataGrid x:Name="GridWhitelistRules"
-                              Grid.Row="2"
+                              Grid.Row="3"
                               AutoGenerateColumns="False"
                               IsReadOnly="True"
                               HeadersVisibility="Column"
@@ -878,6 +954,74 @@
                         </DataGrid.Columns>
                     </DataGrid>
                 </Grid>
+            </Border>
+        </Grid>
+        <!-- 浮層 5：Steam 原版基準指紋設定 -->
+        <Grid x:Name="OverlayBaseline"
+              Grid.RowSpan="3"
+              Background="#A8101014"
+              Visibility="Collapsed">
+            <Border Background="#222226"
+                    BorderBrush="#42424C"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="18"
+                    MaxWidth="560"
+                    Margin="24"
+                    VerticalAlignment="Center">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock Text="Steam 原版基準指紋"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <Button Content="關閉"
+                                Padding="12,4"
+                                HorizontalAlignment="Right"
+                                Click="BtnCloseBaselineOverlay_Click"/>
+                    </DockPanel>
+
+                    <TextBlock Text="選擇一次乾淨未修改的 Steam 版 resources\app 資料夾建立檔案指紋（路徑、大小與 SHA256），用來精準區分未改動原版、魔改原版與 Mod 新增檔案。建立後即可刪除或收起乾淨副本；Steam 日後更新時再挑新版重掃覆蓋即可。"
+                               Foreground="#A8A8B4"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12"/>
+
+                    <Border Background="#18181D"
+                            BorderBrush="#333337"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,8"
+                            Margin="0,0,0,12">
+                        <TextBlock x:Name="TxtBaselineStatus"
+                                   Text="尚未建立 Steam 原版基準。"
+                                   Foreground="#D4D4DC"
+                                   TextWrapping="Wrap"/>
+                    </Border>
+
+                    <Border x:Name="BaselineOverlayBanner"
+                            CornerRadius="4"
+                            Padding="8,6"
+                            Margin="0,0,0,10"
+                            Visibility="Collapsed">
+                        <TextBlock x:Name="TxtBaselineOverlayBanner"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"/>
+                    </Border>
+
+                    <WrapPanel HorizontalAlignment="Right">
+                        <Button x:Name="BtnClearBaseline"
+                                Content="清除基準"
+                                Padding="12,5"
+                                Margin="0,0,8,0"
+                                IsEnabled="False"
+                                Click="BtnClearBaseline_Click"/>
+                        <Button x:Name="BtnBuildBaseline"
+                                Content="從乾淨 app 資料夾建立／更新..."
+                                Padding="14,5"
+                                FontWeight="SemiBold"
+                                Click="BtnBuildBaseline_Click"/>
+                    </WrapPanel>
+                </StackPanel>
             </Border>
         </Grid>
 
