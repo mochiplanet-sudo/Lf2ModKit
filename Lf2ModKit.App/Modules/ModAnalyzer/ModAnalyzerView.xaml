@@ -616,6 +616,11 @@
                     </DataGrid>
 
                     <WrapPanel Grid.Row="2" Margin="0,10,0,0" HorizontalAlignment="Right">
+                        <Button x:Name="BtnIssueOpenTxt"
+                                Content="開啟設定檔 (.txt)"
+                                Padding="12,5"
+                                Margin="0,0,8,0"
+                                Click="BtnIssueOpenTxt_Click"/>
                         <Button x:Name="BtnIssueGoRename"
                                 Content="前往改名 / 修復名稱..."
                                 Padding="12,5"

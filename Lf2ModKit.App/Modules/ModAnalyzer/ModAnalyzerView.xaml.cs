@@ -1335,6 +1335,10 @@ public partial class ModAnalyzerView : UserControl
             merged.Add(new ModHealthIssue(ModHealthSeverity.Ok, "健檢通過", "-", "未發現斷鏈、越界、缺檔或名稱不符"));
 
         GridOverlayIssues.ItemsSource = merged;
+        BtnIssueGoRename.Visibility = obj.NameMismatchCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BtnIssueOpenTxt.Visibility = obj.FileExists && !string.IsNullOrWhiteSpace(obj.ResolvedTxtPath)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         BtnIssueGoGraph.Visibility = _currentPage == ViewPage.ObjectGraph && _currentGraphObject?.EntryIndex == obj.EntryIndex
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -1358,6 +1362,18 @@ public partial class ModAnalyzerView : UserControl
         OverlayIssues.Visibility = Visibility.Collapsed;
         if (_overlayTargetObject != null)
             OpenRenameOverlay(_overlayTargetObject);
+    }
+
+    private void BtnIssueOpenTxt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_overlayTargetObject?.ResolvedTxtPath != null && File.Exists(_overlayTargetObject.ResolvedTxtPath))
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = _overlayTargetObject.ResolvedTxtPath,
+                UseShellExecute = true
+            });
+        }
     }
 
     // === 浮層 2：改名與名稱修復 ===
