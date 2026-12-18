@@ -9,8 +9,6 @@ using Lf2ModKit.App.Modules.AtlasBuilder;
 using Lf2ModKit.App.Modules.AtlasRenumber;
 using Lf2ModKit.App.Modules.LegacyConverter;
 using Lf2ModKit.App.Modules.LegacySheetConverter;
-using Lf2ModKit.App.Modules.SpriteBgRemover;
-using Lf2ModKit.App.Modules.FrameInspector;
 using Lf2ModKit.App.Modules.BgEditor;
 using Lf2ModKit.App.Controls;
 using Lf2ModKit.App.Modules.StageEditor;
@@ -46,7 +44,6 @@ public partial class MainWindow : Window
         _modules.Add(new LegacySheetConverterModule());
         _modules.Add(new AtlasBuilderModule());
         _modules.Add(new AtlasRenumberModule());
-        _modules.Add(new FrameInspectorModule());
         _modules.Add(new CharacterEditorModule());
         _modules.Add(new BallEditorModule());
         _modules.Add(new WeaponEditorModule());
@@ -54,7 +51,6 @@ public partial class MainWindow : Window
         _modules.Add(new ModAnalyzerModule());
         _modules.Add(new BgEditorModule());
         _modules.Add(new StageEditorModule());
-        _modules.Add(new SpriteBgRemoverModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)
