@@ -314,6 +314,14 @@
                               Margin="0,2,12,2"
                               Checked="ChkShowAssetNodes_Changed"
                               Unchecked="ChkShowAssetNodes_Changed"/>
+                    <CheckBox x:Name="ChkShowStageNodes"
+                              Content="顯示關卡引用"
+                              IsChecked="False"
+                              VerticalAlignment="Center"
+                              Margin="0,2,12,2"
+                              ToolTip="顯示 _stage.txt 關卡出怪引用此物件的連線"
+                              Checked="ChkShowAssetNodes_Changed"
+                              Unchecked="ChkShowAssetNodes_Changed"/>
                     <CheckBox x:Name="ChkHideReboundSelfRef"
                               Content="隱藏反彈自引用"
                               IsChecked="True"
@@ -446,9 +454,6 @@
                                     Padding="8,3"
                                     Margin="0,0,6,0"
                                     Click="BtnAuditUnselectAll_Click"/>
-                            <Button Content="移至 _unused_backup\"
-                                    Padding="9,3"
-                                    Click="BtnAuditMoveBackup_Click"/>
                         </WrapPanel>
                     </StackPanel>
 
@@ -465,7 +470,9 @@
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
                                                   HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center"/>
+                                                  VerticalAlignment="Center"
+                                                  Checked="AuditRowCheck_Changed"
+                                                  Unchecked="AuditRowCheck_Changed"/>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -509,6 +516,13 @@
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center"
                                    Margin="0,2,12,2"/>
+                        <Button x:Name="BtnAuditMoveBackup"
+                                Content="移至此檔至備份夾"
+                                Padding="10,4"
+                                Margin="0,2,6,2"
+                                IsEnabled="False"
+                                ToolTip="將左側已勾選的孤兒檔（或右側目前選中的未使用單檔）移至 _unused_backup\"
+                                Click="BtnAuditMoveBackup_Click"/>
                         <Button x:Name="BtnAuditToggleWhitelist"
                                 Content="加入白名單"
                                 Padding="10,4"

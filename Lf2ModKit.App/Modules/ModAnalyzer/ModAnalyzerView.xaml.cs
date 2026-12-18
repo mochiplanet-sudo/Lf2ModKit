@@ -462,16 +462,18 @@ public partial class ModAnalyzerView : UserControl
 
         const double mainW = 204;
         const double mainH = 108;
-        const double sideNodeW = 188;
+        const double sideNodeW = 216;
         const double sideNodeH = 62;
         const double assetNodeW = 198;
         const double assetNodeH = 46;
         const double gapY = 14;
         const double gapX = 78;
 
-        // 1. 準備反向節點（左側，排除自己對自己的自循環以免重影）
+        // 1. 準備反向節點（左側，排除自己對自己的自循環；預設隱藏關卡引用，勾選才顯示）
+        bool showStages = ChkShowStageNodes.IsChecked == true;
         var incomingItems = centerObj.IncomingRefs
-            .Where(r => r.SourceObjectId != centerObj.Id)
+            .Where(r => r.SourceObjectId != centerObj.Id &&
+                        (showStages || !string.Equals(r.SourceKind, "關卡", StringComparison.Ordinal)))
             .ToList();
         double leftColH = incomingItems.Count == 0
             ? 0
@@ -1049,6 +1051,7 @@ public partial class ModAnalyzerView : UserControl
         PanelOrphanActions.Visibility = orphanMode ? Visibility.Visible : Visibility.Collapsed;
         ColAuditCheck.Visibility = orphanMode ? Visibility.Visible : Visibility.Collapsed;
         ApplyAuditFilter();
+        UpdateAuditBackupButtonState();
     }
 
     private void AuditFilter_Changed(object sender, RoutedEventArgs e)
@@ -1095,6 +1098,7 @@ public partial class ModAnalyzerView : UserControl
                 ? $"只看孤兒 ({list.Count}/{_report.OrphanCount})"
                 : $"只看孤兒 ({_report.OrphanCount})";
         }
+        UpdateAuditBackupButtonState();
     }
 
     private void GridAuditFiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1112,16 +1116,19 @@ public partial class ModAnalyzerView : UserControl
             BtnAuditToggleWhitelist.IsEnabled = false;
             BtnAuditOpenFolder.IsEnabled = false;
             FileGraphCanvas.Children.Clear();
-            return;
+        }
+        else
+        {
+            var item = row.Item;
+            string vanillaTag = string.IsNullOrEmpty(item.VanillaStatusLabel) ? string.Empty : $" · {item.VanillaStatusLabel}";
+            TxtAuditFileTitle.Text = $"{item.RelativePath}  ({item.SizeDisplay} · {item.StatusBadge}{vanillaTag})";
+            BtnAuditToggleWhitelist.IsEnabled = true;
+            BtnAuditToggleWhitelist.Content = item.IsWhitelisted ? "移出白名單" : "加入白名單";
+            BtnAuditOpenFolder.IsEnabled = File.Exists(item.FullPath);
+            RenderFileAuditGraph(item);
         }
 
-        var item = row.Item;
-        string vanillaTag = string.IsNullOrEmpty(item.VanillaStatusLabel) ? string.Empty : $" · {item.VanillaStatusLabel}";
-        TxtAuditFileTitle.Text = $"{item.RelativePath}  ({item.SizeDisplay} · {item.StatusBadge}{vanillaTag})";
-        BtnAuditToggleWhitelist.IsEnabled = true;
-        BtnAuditToggleWhitelist.Content = item.IsWhitelisted ? "移出白名單" : "加入白名單";
-        BtnAuditOpenFolder.IsEnabled = File.Exists(item.FullPath);
-        RenderFileAuditGraph(item);
+        UpdateAuditBackupButtonState();
     }
 
     private void RenderFileAuditGraph(ModAssetInventoryItem asset)
@@ -1262,33 +1269,44 @@ public partial class ModAnalyzerView : UserControl
     {
         if (GridAuditFiles.ItemsSource is not IEnumerable<AuditFileRowVm> visible) return;
         foreach (var row in visible) row.IsSelected = true;
+        UpdateAuditBackupButtonState();
     }
 
     private void BtnAuditUnselectAll_Click(object sender, RoutedEventArgs e)
     {
         if (GridAuditFiles.ItemsSource is not IEnumerable<AuditFileRowVm> visible) return;
         foreach (var row in visible) row.IsSelected = false;
+        UpdateAuditBackupButtonState();
     }
 
     private async void BtnAuditMoveBackup_Click(object sender, RoutedEventArgs e)
     {
         if (_report == null) return;
-        var selected = _allAuditRows
-            .Where(r => r.IsSelected && !r.Item.IsUsed && !r.Item.IsWhitelisted)
-            .Select(r => r.Item)
-            .ToList();
+
+        bool orphanMode = RbAuditOrphans.IsChecked == true;
+        var selected = orphanMode
+            ? _allAuditRows.Where(r => r.IsSelected && !r.Item.IsUsed && !r.Item.IsWhitelisted).Select(r => r.Item).ToList()
+            : new List<ModAssetInventoryItem>();
+
+        if (selected.Count == 0 &&
+            _currentAuditFile != null &&
+            !_currentAuditFile.Item.IsUsed &&
+            !_currentAuditFile.Item.IsWhitelisted)
+        {
+            selected.Add(_currentAuditFile.Item);
+        }
 
         if (selected.Count == 0)
         {
-            SetStatusWarning("請先勾選要隔離備份的孤兒檔案。");
+            SetStatusWarning("請先勾選或選取要隔離備份的未使用檔案。");
             return;
         }
 
-        var confirm = MessageBox.Show(
-            $"即將把 {selected.Count} 個未使用檔案搬移到 _unused_backup 資料夾（保留相對目錄結構，不會永久刪除）。\n\n確定執行？",
-            "隔離備份確認",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        string confirmText = selected.Count == 1
+            ? $"即將把未使用檔案「{selected[0].RelativePath}」搬移至 _unused_backup 資料夾（保留相對目錄結構，不會永久刪除）。\n\n確定執行？"
+            : $"即將把 {selected.Count} 個未使用檔案搬移至 _unused_backup 資料夾（保留相對目錄結構，不會永久刪除）。\n\n確定執行？";
+
+        var confirm = MessageBox.Show(confirmText, "隔離備份確認", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
 
         SetLoading(true, "正在搬移未使用檔案到 _unused_backup...");
@@ -2442,5 +2460,33 @@ public partial class ModAnalyzerView : UserControl
 
         private static string BuildCacheKey(string txtPath, int? actionId) =>
             $"{txtPath}::{(actionId.HasValue ? actionId.Value.ToString() : "default")}";
+    }
+
+    private void AuditRowCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitialized) return;
+        UpdateAuditBackupButtonState();
+    }
+
+    private void UpdateAuditBackupButtonState()
+    {
+        bool orphanMode = RbAuditOrphans.IsChecked == true;
+        int checkedCount = orphanMode
+            ? _allAuditRows.Count(r => r.IsSelected && !r.Item.IsUsed && !r.Item.IsWhitelisted)
+            : 0;
+
+        if (checkedCount > 0)
+        {
+            BtnAuditMoveBackup.Content = $"移至備份夾 ({checkedCount})";
+            BtnAuditMoveBackup.IsEnabled = true;
+            return;
+        }
+
+        bool canMoveCurrent = _currentAuditFile != null &&
+                              !_currentAuditFile.Item.IsUsed &&
+                              !_currentAuditFile.Item.IsWhitelisted;
+
+        BtnAuditMoveBackup.Content = "移至此檔至備份夾";
+        BtnAuditMoveBackup.IsEnabled = canMoveCurrent;
     }
 }
