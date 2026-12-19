@@ -17,6 +17,7 @@ using Lf2ModKit.App.Modules.BallEditor;
 using Lf2ModKit.App.Modules.WeaponEditor;
 using Lf2ModKit.App.Modules.IdRegistry;
 using Lf2ModKit.App.Modules.ModAnalyzer;
+using Lf2ModKit.App.Modules.AudioConverter;
 
 namespace Lf2ModKit.App;
 
@@ -51,6 +52,7 @@ public partial class MainWindow : Window
         _modules.Add(new ModAnalyzerModule());
         _modules.Add(new BgEditorModule());
         _modules.Add(new StageEditorModule());
+        _modules.Add(new AudioConverterModule());
 
         ModuleList.ItemsSource = _modules;
         if (_modules.Count > 0)

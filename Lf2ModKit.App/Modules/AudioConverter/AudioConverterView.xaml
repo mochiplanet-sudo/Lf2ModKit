@@ -1,0 +1,287 @@
+<UserControl x:Class="Lf2ModKit.App.Modules.AudioConverter.AudioConverterView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:b="clr-namespace:Lf2ModKit.App.Behaviors"
+             AllowDrop="True"
+             PreviewDragOver="UserControl_PreviewDragOver"
+             PreviewDrop="UserControl_PreviewDrop"
+             Unloaded="UserControl_Unloaded">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 頂部設定卡片 -->
+        <Border Grid.Row="0" Background="#222226" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                BorderBrush="#333337" BorderThickness="1">
+            <StackPanel>
+                <!-- FFmpeg 與選檔列 -->
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="ffmpeg 位置：" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox Grid.Column="1" x:Name="TxtFfmpegPath" IsReadOnly="True" VerticalContentAlignment="Center"
+                             Padding="6,4" Text="偵測中..."
+                             ToolTip="轉檔引擎路徑。自動搜尋：%LocalAppData%\Lf2ModKit\tools\ffmpeg.exe、程式同層與系統 PATH"/>
+                    <Button Grid.Column="2" x:Name="BtnBrowseFfmpeg" Content="指定 ffmpeg.exe..." Margin="6,0,0,0"
+                            ToolTip="手動選取電腦中的 ffmpeg.exe 執行檔（設定會自動記憶）"
+                            Click="BtnBrowseFfmpeg_Click"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" x:Name="BtnAddFiles" Content="加入 .wav 檔..." Padding="10,4"
+                            ToolTip="選取單一或多個 .wav 檔案加入清單"
+                            Click="BtnAddFiles_Click"/>
+                    <Button Grid.Column="1" x:Name="BtnAddFolder" Content="掃描資料夾..." Padding="10,4" Margin="6,0,0,0"
+                            ToolTip="遞迴掃描指定資料夾內的所有 .wav 檔（自動略過 _done 資料夾）"
+                            Click="BtnAddFolder_Click"/>
+                    <Button Grid.Column="2" x:Name="BtnClearList" Content="清空清單" Padding="10,4" Margin="6,0,0,0"
+                            ToolTip="清空目前清單所有項目"
+                            Click="BtnClearList_Click"/>
+                    <TextBlock Grid.Column="3" Text="可將 .wav 檔或資料夾直接拖入視窗；按下「批次轉檔」後再指定輸出資料夾"
+                               Foreground="#9E9EA6" VerticalAlignment="Center" HorizontalAlignment="Right"
+                               TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+                </Grid>
+
+                <!-- 轉檔參數區 -->
+                <WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="採樣率：" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="CmbSampleRate" Width="106" SelectedIndex="0"
+                                  ToolTip="輸出 MP3 的取樣頻率。&#10;・44100 Hz（預設）：標準規格，相容性最穩，可將 8000/22050 Hz 舊檔統一升頻。&#10;・48000 Hz：現代高取樣規格，檔案略大。&#10;・22050 Hz：舊版低頻寬規格，部分新版解碼器相容性較差。"
+                                  SelectionChanged="Option_SelectionChanged">
+                            <ComboBoxItem Content="44100 Hz" Tag="44100"/>
+                            <ComboBoxItem Content="48000 Hz" Tag="48000"/>
+                            <ComboBoxItem Content="22050 Hz" Tag="22050"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="位元率 (CBR)：" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="CmbBitrate" Width="104" SelectedIndex="1"
+                                  ToolTip="固定位元率（CBR），可避免遊戲引擎計算 VBR 音檔時長出錯。&#10;・128 kbps：單聲道短音效已足夠。&#10;・192 kbps（預設）：兼顧雙聲道、長音效與高頻細節，最保險。&#10;・256 kbps：極高音質，檔案較大。"
+                                  SelectionChanged="Option_SelectionChanged">
+                            <ComboBoxItem Content="128 kbps" Tag="128"/>
+                            <ComboBoxItem Content="192 kbps" Tag="192"/>
+                            <ComboBoxItem Content="256 kbps" Tag="256"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                        <TextBlock Text="音量處理：" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="CmbVolumeMode" Width="168" SelectedIndex="3"
+                                  ToolTip="決定轉檔時如何調整音量：&#10;・僅防破音上限（預設）：僅將貼近 0 dB 的過大檔案壓低至上限，保留原本強弱層次並防止 MP3 壓縮爆音。&#10;・單檔 Peak 正規化：將每支勾選音效各自拉齊到目標峰值（僅建議用於補救過小聲的單檔，勿整批直接套用）。&#10;・整批統一增益：所有勾選項目同步增減固定 dB，保留相對音量比例。&#10;・不調整音量：原樣輸出。"
+                                  SelectionChanged="VolumeMode_SelectionChanged">
+                            <ComboBoxItem Content="僅防破音上限 (建議)" Tag="CeilingProtection"/>
+                            <ComboBoxItem Content="單檔 Peak 正規化" Tag="PeakNormalize"/>
+                            <ComboBoxItem Content="整批統一增益 (dB)" Tag="UniformGain"/>
+                            <ComboBoxItem Content="不調整音量" Tag="KeepOriginal"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock x:Name="LblVolumeDb" Text="上限 dB：" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TxtVolumeDb" Width="56" Padding="5,3" Text="-1.0"
+                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                 ToolTip="配合「音量處理」的 dB 數值：&#10;・防破音／正規化模式建議設 -1.0 dB，為 MP3 壓縮波形重建預留餘裕防止削波破音。&#10;・統一增益模式可輸入正負值（如 +3.0 或 -4.0）。"
+                                 LostFocus="TxtVolumeDb_LostFocus"/>
+                    </StackPanel>
+
+                    <CheckBox x:Name="ChkTrimSilence" Content="修剪開頭純靜音 (&lt;-60dB)"
+                              VerticalAlignment="Center" Margin="0,0,16,4"
+                              ToolTip="切除開頭低於 -60 dB 的純靜音空白，減少觸發延遲、讓打擊／UI 音效更即時。"
+                              Checked="Option_CheckedChanged" Unchecked="Option_CheckedChanged"/>
+
+                    <CheckBox x:Name="ChkMoveToDone" Content="轉完搬移原 .wav 至 _done"
+                              VerticalAlignment="Center" Margin="0,0,16,4"
+                              ToolTip="轉檔成功後自動將原 .wav 移入同層 _done 子資料夾歸檔，避免下次重覆處理。&#10;注意：若直接掃描遊戲原始 data 資料夾，請勿勾選此項。"
+                              Checked="Option_CheckedChanged" Unchecked="Option_CheckedChanged"/>
+
+                    <CheckBox x:Name="ChkLoopPreview" Content="循環試聽"
+                              VerticalAlignment="Center" Margin="0,0,0,4"
+                              ToolTip="勾選後點擊「▶ WAV」或「▶ MP3」會不斷重複播放，方便檢查環境循環音效接縫是否有頓點。"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 中間清單與操作區 -->
+        <Border Grid.Row="1" Background="#222226" CornerRadius="6" Padding="10"
+                BorderBrush="#333337" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- 清單工具列 -->
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <Button x:Name="BtnSelectAll" Content="全選" Padding="8,3"
+                                Click="BtnSelectAll_Click"/>
+                        <Button x:Name="BtnUnselectAll" Content="全不選" Padding="8,3" Margin="6,0,0,0"
+                                Click="BtnUnselectAll_Click"/>
+                        <Button x:Name="BtnRemoveSelectedRows" Content="移除選取列" Padding="8,3" Margin="6,0,0,0"
+                                ToolTip="從清單移除目前反白選取的資料列（不會刪除硬碟檔案）"
+                                Click="BtnRemoveSelectedRows_Click"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0">
+                        <TextBlock x:Name="TxtNowPlaying" Text="試聽：未播放" Foreground="#B0B0B6"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="BtnStopAudio" Content="■ 停止" Padding="8,3" Margin="8,0,0,0"
+                                IsEnabled="False" Click="BtnStopAudio_Click"/>
+                    </StackPanel>
+
+                    <Button Grid.Column="2" x:Name="BtnConvertSelected" Content="批次轉檔 (0)"
+                            Padding="14,4" FontWeight="Bold"
+                            ToolTip="選擇輸出資料夾並開始批次將勾選項目轉為 .mp3"
+                            Click="BtnConvertSelected_Click"/>
+                </Grid>
+
+                <!-- 音檔體檢與試聽清單 -->
+                <DataGrid Grid.Row="1" x:Name="GridFiles"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False"
+                          CanUserDeleteRows="False"
+                          SelectionMode="Extended"
+                          SelectionUnit="FullRow"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="Horizontal">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="轉檔" Width="54">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Padding="0" Margin="0"
+                                              Click="ChkRowSelect_Click"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="檔名" Width="*" MinWidth="150" SortMemberPath="FileName">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding FileName}" ToolTip="{Binding SourcePath}"
+                                               VerticalAlignment="Center" Margin="4,0" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="原格式" Width="160" SortMemberPath="SampleRate">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding FormatSummary}" ToolTip="{Binding FormatNote}"
+                                               VerticalAlignment="Center" Margin="4,0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="時長" Width="72" SortMemberPath="DurationSeconds">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DurationText}" VerticalAlignment="Center" Margin="4,0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="Peak" Width="82" SortMemberPath="MaxPeakDb">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding MaxPeakText}" Foreground="{Binding PeakBrush}"
+                                               ToolTip="{Binding PeakToolTip}"
+                                               VerticalAlignment="Center" Margin="4,0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="開頭空白" Width="86" SortMemberPath="LeadingSilenceMs">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding SilenceText}" Foreground="{Binding SilenceBrush}"
+                                               ToolTip="檔案開頭低於 -60 dB 的純靜音持續時間"
+                                               VerticalAlignment="Center" Margin="4,0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="狀態" Width="96" SortMemberPath="StatusText">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusBrush}"
+                                               ToolTip="{Binding StatusToolTip}"
+                                               VerticalAlignment="Center" Margin="4,0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="試聽" Width="144">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                        <Button Content="▶ WAV" Padding="6,2" Margin="0,0,4,0"
+                                                Tag="{Binding}" Click="BtnPlayWav_Click"/>
+                                        <Button Content="▶ MP3" Padding="6,2"
+                                                Tag="{Binding}" IsEnabled="{Binding OutputExists}"
+                                                ToolTip="{Binding OutputPath}"
+                                                Click="BtnPlayMp3_Click"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+        </Border>
+
+        <!-- 底部狀態列 -->
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
+                <TextBlock x:Name="TxtStatus"
+                           Text="就緒：請加入 .wav 檔案或將檔案／資料夾拖入視窗。"
+                           Foreground="#81C784" TextWrapping="Wrap"/>
+            </Border>
+            <Button Grid.Column="1" x:Name="BtnOpenOutputFolder" Content="開輸出夾"
+                    IsEnabled="False" Padding="12,6" Margin="8,0,0,0"
+                    Click="BtnOpenOutputFolder_Click"/>
+        </Grid>
+
+        <!-- 掃描／轉檔處理中遮罩 -->
+        <Grid x:Name="BusyOverlay" Grid.Row="0" Grid.RowSpan="3"
+              Background="#B8141414" Visibility="Collapsed">
+            <Border Background="#222226" BorderBrush="#333337" BorderThickness="1"
+                    CornerRadius="6" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Width="340">
+                    <TextBlock x:Name="TxtBusyTitle" Text="處理中..." FontWeight="Bold" FontSize="14" Margin="0,0,0,10"/>
+                    <ProgressBar x:Name="ProgressBusy" Height="12" Minimum="0" Maximum="100" Value="0"
+                                 Foreground="#0E639C" Background="#141414" BorderThickness="0" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TxtBusyDetail" Text="準備中..." Foreground="#B0B0B6"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,0,12"/>
+                    <Button x:Name="BtnCancelBusy" Content="中止" HorizontalAlignment="Right" Padding="14,4"
+                            Click="BtnCancelBusy_Click"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
