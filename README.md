@@ -37,7 +37,8 @@
 
 1. 點畫面右側的 **Releases**，下載最新版本的 `.7z` 壓縮檔並解壓縮，點兩下 **`Lf2ModKit.App.exe`** 即可開啟。
 2. 關於執行環境請看該版本發布頁的說明（「獨立免安裝版」可直接打開）。
-3. **小提醒**：軟體大部分功能點開就能直接用；只有用到「音效轉檔 (WAV→MP3)」把檔案轉成 MP3 時，電腦裡才需要另備 `ffmpeg.exe`（放在程式旁邊的 `tools\` 資料夾即可），FFmpeg 官網 https://ffmpeg.org/download.html。
+3. **小提醒**：軟體大部分功能點開就能直接用；只有用到「音效轉檔 (WAV→MP3)」把檔案轉成 MP3 時，電腦裡才需要另備 `ffmpeg.exe`（放在程式旁邊的 `tools\` 資料夾即可）。
+FFmpeg 官網 https://ffmpeg.org/download.html
 
 ---
 
