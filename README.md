@@ -37,16 +37,13 @@
 
 1. 點畫面右側的 **Releases**，下載最新版本的 `.7z` 壓縮檔並解壓縮，點兩下 **`Lf2ModKit.App.exe`** 即可開啟。
 2. 關於執行環境請看該版本發布頁的說明（「獨立免安裝版」可直接打開）。
-3. **小提醒**：軟體大部分功能點開就能直接用；只有用到「音效轉檔 (WAV→MP3)」把檔案轉成 MP3 時，電腦裡才需要另備 `ffmpeg.exe`（放在程式旁邊的 `tools\` 資料夾即可）。
-
-https://www.gyan.dev/ffmpeg/builds/
-a. 到 Windows 官方建議的建置站 gyan.dev（https://www.gyan.dev/ffmpeg/builds/）下載
-    ffmpeg-release-essentials.zip。
-b. 解壓後進到 bin\ 資料夾，只需要拿出 ffmpeg.exe 這一支檔（ffprobe.exe 跟 ffplay.exe 都不用）。
-c. 放到我們程式碼預設會自動掃的任一位置即可：
-      - %LocalAppData%\Lf2ModKit\tools\ffmpeg.exe（之後換版或重新編譯 Lf2ModKit 都不用重放）
-      - 或直接放在 Lf2ModKit.App.exe 同層（或底下的 tools\ 資料夾）
-      - 或隨便放一個你喜歡的位置，進工具點一次右上角「指定 ffmpeg.exe...」選取它（路徑會存進本機設定，以後不用重選）。
+3. **小提醒**：軟體大部分功能點開就能直接用；只有用到「音效轉檔 (WAV→MP3)」把檔案轉成 MP3 時，才需要另外準備 `ffmpeg.exe`：
+   1. 到 FFmpeg 官網推薦的 Windows 下載站 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)（或 [FFmpeg 官方下載頁](https://ffmpeg.org/download.html)）下載 `ffmpeg-release-essentials.zip`（或 `.7z`）。
+   2. 解壓縮後進到 `bin\` 資料夾，只需要取出 **`ffmpeg.exe`** 這一支檔（`ffprobe.exe` 跟 `ffplay.exe` 都不用）。
+   3. 放到軟體預設會自動偵測的任一位置即可：
+      - `%LocalAppData%\Lf2ModKit\tools\ffmpeg.exe`（推薦：之後換版或重新解壓也不用重放）
+      - 直接放在 `Lf2ModKit.App.exe` 同層（或同層底下的 `tools\` 資料夾）
+      - 隨便放一個你喜歡的位置，進工具點一次右上角「指定 `ffmpeg.exe`...」選取（路徑會存進本機設定，以後不用重選）
 
 ---
 
