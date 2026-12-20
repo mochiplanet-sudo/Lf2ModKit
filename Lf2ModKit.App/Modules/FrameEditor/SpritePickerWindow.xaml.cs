@@ -10,7 +10,7 @@ using Lf2ModKit.App.Common;
 using Lf2ModKit.Core.FrameInspector;
 using Path = System.IO.Path;
 
-namespace Lf2ModKit.App.Modules.CharacterEditor;
+namespace Lf2ModKit.App.Modules.FrameEditor;
 
 public partial class SpritePickerWindow : Window
 {

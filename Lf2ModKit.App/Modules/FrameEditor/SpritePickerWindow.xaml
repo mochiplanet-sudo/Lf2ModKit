@@ -1,4 +1,4 @@
-<Window x:Class="Lf2ModKit.App.Modules.CharacterEditor.SpritePickerWindow"
+<Window x:Class="Lf2ModKit.App.Modules.FrameEditor.SpritePickerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="選擇圖片編號 (pic)"

@@ -60,6 +60,18 @@ public partial class ZoomPanViewport : UserControl
         typeof(ZoomPanViewport),
         new PropertyMetadata(true));
 
+    public static readonly DependencyProperty ShowToolbarProperty = DependencyProperty.Register(
+        nameof(ShowToolbar),
+        typeof(bool),
+        typeof(ZoomPanViewport),
+        new PropertyMetadata(true));
+
+    public bool ShowToolbar
+    {
+        get => (bool)GetValue(ShowToolbarProperty);
+        set => SetValue(ShowToolbarProperty, value);
+    }
+
     public static readonly DependencyProperty AllowLeftButtonPanProperty = DependencyProperty.Register(
         nameof(AllowLeftButtonPan),
         typeof(bool),

@@ -30,7 +30,8 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <WrapPanel Grid.Row="0" Margin="0,0,0,4">
+        <WrapPanel Grid.Row="0" Margin="0,0,0,4"
+                   Visibility="{Binding ShowToolbar, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
             <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
                 <Button Content="適應" Padding="6,2" Margin="0,0,4,0"
                         ToolTip="縮放至符合視窗大小" Click="BtnFit_Click"/>

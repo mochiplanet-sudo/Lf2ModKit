@@ -969,6 +969,6 @@ public static class Lf2FramePatcher
         if (Math.Abs(v - rounded) < 1e-9)
             return ((int)rounded).ToString(CultureInfo.InvariantCulture);
 
-        return v.ToString("G17", CultureInfo.InvariantCulture);
+        return v.ToString("0.######", CultureInfo.InvariantCulture);
     }
 }
