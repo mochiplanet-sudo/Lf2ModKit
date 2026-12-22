@@ -23,8 +23,9 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="來源路徑：" VerticalAlignment="Center"/>
                     <TextBox Grid.Column="1" x:Name="TxtSourcePath" IsReadOnly="True" VerticalContentAlignment="Center"
-                             Padding="6,4" Text="（未指定檔案，可將 .txt 拖入視窗，或直接貼在下方左側欄）"/>
-                    <Button Grid.Column="2" Content="開啟 .txt..." Margin="6,0,0,0"
+                             Padding="6,4" Text="（未指定檔案，可將 .dat 或 .txt 拖入視窗，或直接貼在下方左側欄）"/>
+                    <Button Grid.Column="2" Content="開啟檔案..." Margin="6,0,0,0"
+                            ToolTip="選擇經典版 LF2 設定檔 (.dat 或 .txt)"
                             Click="BtnOpenFile_Click"/>
                 </Grid>
 
@@ -84,7 +85,7 @@
                     <TextBlock Grid.Column="0" Text="資源搜尋目錄：" VerticalAlignment="Center"/>
                     <TextBox Grid.Column="1" x:Name="TxtPackSourceRoot" VerticalContentAlignment="Center"
                              Padding="6,3" Text=""
-                             ToolTip="指定包含 sprite/、data/ 的 LF2 主目錄（設定後切換其他 .txt 不會被覆蓋）"/>
+                             ToolTip="指定包含 sprite/、data/ 的 LF2 主目錄（設定後切換其他檔案不會被覆蓋）"/>
                     <Button Grid.Column="2" Content="選擇目錄..." Margin="6,0,0,0"
                             Click="BtnBrowsePackRoot_Click"/>
                     <CheckBox Grid.Column="3" x:Name="ChkSkipVanillaSounds" Content="略過原版共用音效 (001~099)"
@@ -113,7 +114,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="舊版來源內容 (.txt)" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="0" Text="舊版來源內容 (.dat / .txt)" FontWeight="Bold" VerticalAlignment="Center"/>
                         <Button Grid.Column="1" Content="清空" Padding="10,3" Click="BtnClearSource_Click"/>
                     </Grid>
                     <TextBox x:Name="TxtSource" AcceptsReturn="True"
@@ -164,7 +165,7 @@
             </Grid.ColumnDefinitions>
             <Border Grid.Column="0" x:Name="StatusBanner" Background="#1B3A24" CornerRadius="4" Padding="8,6">
                 <TextBlock x:Name="TxtStatus"
-                           Text="就緒：可拖入 .txt 檔，或直接貼上舊版內容進行即時轉換。"
+                           Text="就緒：可拖入 .dat 或 .txt 檔，或直接貼上舊版內容進行即時轉換。"
                            Foreground="#81C784" TextWrapping="Wrap"/>
             </Border>
             <Button Grid.Column="1" x:Name="BtnOpenOutputFolder" Content="開輸出夾"

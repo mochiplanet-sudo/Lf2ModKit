@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Lf2ModKit.App.Common;
+using Lf2ModKit.Core.Common;
 using Lf2ModKit.Core.LegacyConverter;
 using Microsoft.Win32;
 
@@ -22,6 +23,7 @@ public partial class LegacyConverterView : UserControl
     private bool _suppressSourceChanged;
     private bool _showingReferencesTab;
     private string? _loadedFilePath;
+    private bool _loadedWasEncryptedDat;
     private string? _lastExportParentDir;
 
     private string? _lastOutputTargetPath;
@@ -64,7 +66,7 @@ public partial class LegacyConverterView : UserControl
         }
         else
         {
-            SetStatusError("請拖入單一 .txt 檔案；若要設定「資源搜尋目錄」，請勾選打包選項後點「選擇目錄...」。");
+            SetStatusError("請拖入單一 .dat 或 .txt 檔案；若要設定「資源搜尋目錄」，請勾選打包選項後點「選擇目錄...」。");
         }
     }
 
@@ -72,8 +74,8 @@ public partial class LegacyConverterView : UserControl
     {
         var dlg = new OpenFileDialog
         {
-            Title = "選擇經典版 LF2 設定檔 (.txt)",
-            Filter = "LF2 文字設定檔 (*.txt)|*.txt|所有檔案 (*.*)|*.*"
+            Title = "選擇經典版 LF2 設定檔 (.dat 或 .txt)",
+            Filter = "LF2 設定檔 (*.dat;*.txt)|*.dat;*.txt|舊版加密檔 (*.dat)|*.dat|文字設定檔 (*.txt)|*.txt|所有檔案 (*.*)|*.*"
         };
 
         if (dlg.ShowDialog() == true)
@@ -90,7 +92,7 @@ public partial class LegacyConverterView : UserControl
 
         var dlg = new OpenFolderDialog
         {
-            Title = "選擇舊版／LF2 資源搜尋根目錄（設定後切換其他 .txt 不會被覆蓋）",
+            Title = "選擇舊版／LF2 資源搜尋根目錄（設定後切換其他檔案不會被覆蓋）",
             InitialDirectory = initDir
         };
 
@@ -104,7 +106,8 @@ public partial class LegacyConverterView : UserControl
     private void BtnClearSource_Click(object sender, RoutedEventArgs e)
     {
         _loadedFilePath = null;
-        TxtSourcePath.Text = "（未指定檔案，可將 .txt 拖入視窗，或直接貼在下方左側欄）";
+        _loadedWasEncryptedDat = false;
+        TxtSourcePath.Text = "（未指定檔案，可將 .dat 或 .txt 拖入視窗，或直接貼在下方左側欄）";
 
         _suppressSourceChanged = true;
         TxtSource.Clear();
@@ -413,13 +416,14 @@ public partial class LegacyConverterView : UserControl
     {
         try
         {
-            string content = File.ReadAllText(filePath, Encoding.UTF8);
+            Lf2DatReadResult readResult = Lf2DatReader.ReadDataFile(filePath);
             _loadedFilePath = filePath;
+            _loadedWasEncryptedDat = readResult.WasEncrypted;
             TxtSourcePath.Text = filePath;
             AutoFillPackSourceRootIfEmpty();
 
             _suppressSourceChanged = true;
-            TxtSource.Text = content;
+            TxtSource.Text = readResult.Content;
             _suppressSourceChanged = false;
 
             RunSingleConversion();
@@ -439,7 +443,7 @@ public partial class LegacyConverterView : UserControl
             TxtReferences.Clear();
             BtnTabRefs.Content = "資源清單 (0)";
             TxtDetectSummary.Text = "偵測資訊：等待輸入來源...";
-            SetStatusSuccess("就緒：可拖入 .txt 檔或貼上舊版內容。");
+            SetStatusSuccess("就緒：可拖入 .dat 或 .txt 檔，或貼上舊版內容。");
             return;
         }
 
@@ -477,13 +481,14 @@ public partial class LegacyConverterView : UserControl
             TxtDetectSummary.Text =
                 $"偵測類型：{typeLabel} ｜ 影格數：{result.FrameCount} ｜ 畫布：{canvasLabel} ｜ 套用偏移：({result.OffsetX}, {result.OffsetY}) ｜ 預設中心：({result.DefaultCenterX}, {result.DefaultCenterY}) ｜ resized：{result.AppliedResized} ｜ TODO 提醒：{result.TodoItems.Count} 項{multiSizeWarn}";
 
+            string datTag = _loadedWasEncryptedDat ? "[已自動解密 .dat] " : string.Empty;
             if (result.TodoItems.Count > 0)
             {
-                SetStatusSuccess($"轉換完成（共 {result.FrameCount} 格，抓出 {result.Dependencies.TotalCount} 項引用資源）。右側可直接改好檔名與路徑後按「另存」。");
+                SetStatusSuccess($"{datTag}轉換完成（共 {result.FrameCount} 格，抓出 {result.Dependencies.TotalCount} 項引用資源）。右側可直接改好檔名與路徑後按「另存」。");
             }
             else
             {
-                SetStatusSuccess($"轉換完成（共 {result.FrameCount} 格，抓出 {result.Dependencies.TotalCount} 項引用資源）。");
+                SetStatusSuccess($"{datTag}轉換完成（共 {result.FrameCount} 格，抓出 {result.Dependencies.TotalCount} 項引用資源）。");
             }
         }
         catch (Exception ex)
