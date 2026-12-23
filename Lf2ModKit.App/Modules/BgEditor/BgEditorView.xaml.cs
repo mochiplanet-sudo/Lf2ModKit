@@ -64,6 +64,43 @@ public partial class BgEditorView : UserControl
     private readonly ObservableCollection<BgLayerRow> _layerRows = new();
     private readonly Canvas _guideOverlay = new() { IsHitTestVisible = false };
 
+    private readonly Button _btnUndo = new()
+    {
+        Content = "↶ 復原",
+        Padding = new Thickness(7, 2, 7, 2),
+        Margin = new Thickness(8, 0, 4, 0),
+        ToolTip = "復原上一步動作 (Ctrl+Z)"
+    };
+    private readonly Button _btnRedo = new()
+    {
+        Content = "↷ 重做",
+        Padding = new Thickness(7, 2, 7, 2),
+        Margin = new Thickness(0, 0, 10, 0),
+        ToolTip = "重做動作 (Ctrl+Y)"
+    };
+    private readonly RadioButton _rbViewportMode = new()
+    {
+        Content = "鏡頭視窗",
+        GroupName = "BgViewMode",
+        IsChecked = true,
+        Margin = new Thickness(0, 0, 8, 0),
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly RadioButton _rbPanoramaMode = new()
+    {
+        Content = "全景總覽",
+        GroupName = "BgViewMode",
+        Margin = new Thickness(0, 0, 10, 0),
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly CheckBox _chkShowZBoundary = new()
+    {
+        Content = "行走範圍",
+        IsChecked = true,
+        VerticalAlignment = VerticalAlignment.Center,
+        ToolTip = "顯示行走範圍 zboundary（綠色界線可直接上下拖曳）"
+    };
+
     private readonly List<EditorSnapshot> _undoStack = new();
     private readonly List<EditorSnapshot> _redoStack = new();
     private EditorSnapshot? _pendingTextUndoSnapshot;
@@ -98,6 +135,7 @@ public partial class BgEditorView : UserControl
     public BgEditorView()
     {
         InitializeComponent();
+        InitViewportToolbar();
 
         Viewport.OverlayContent = _guideOverlay;
         LayerGrid.ItemsSource = _layerRows;
@@ -119,6 +157,29 @@ public partial class BgEditorView : UserControl
         PopulateHeaderControls();
         RebuildLayerRows(null);
         RenderNow(fitToView: true);
+    }
+
+    private void InitViewportToolbar()
+    {
+        _btnUndo.Click += (_, _) => Undo();
+        _btnRedo.Click += (_, _) => Redo();
+        _rbViewportMode.Checked += ViewOption_Changed;
+        _rbPanoramaMode.Checked += ViewOption_Changed;
+        _chkShowZBoundary.Checked += OverlayOption_Changed;
+        _chkShowZBoundary.Unchecked += OverlayOption_Changed;
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(_btnUndo);
+        panel.Children.Add(_btnRedo);
+        panel.Children.Add(_rbViewportMode);
+        panel.Children.Add(_rbPanoramaMode);
+        panel.Children.Add(_chkShowZBoundary);
+
+        Viewport.ToolbarExtraContent = panel;
     }
 
     private void UserControl_Unloaded(object sender, RoutedEventArgs e)
@@ -219,12 +280,9 @@ public partial class BgEditorView : UserControl
 
     private void UpdateUndoRedoButtons()
     {
-        if (BtnUndo != null) BtnUndo.IsEnabled = _undoStack.Count > 0;
-        if (BtnRedo != null) BtnRedo.IsEnabled = _redoStack.Count > 0;
+        _btnUndo.IsEnabled = _undoStack.Count > 0;
+        _btnRedo.IsEnabled = _redoStack.Count > 0;
     }
-
-    private void BtnUndo_Click(object sender, RoutedEventArgs e) => Undo();
-    private void BtnRedo_Click(object sender, RoutedEventArgs e) => Redo();
 
     private void UserControl_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -833,6 +891,7 @@ public partial class BgEditorView : UserControl
         ChkHasAnim.IsEnabled = !isRect;
         bool showAnim = !isRect && ChkHasAnim.IsChecked == true;
         PanelAnim.Visibility = showAnim ? Visibility.Visible : Visibility.Collapsed;
+        TxtNoAnimHint.Visibility = !isRect && !showAnim ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateRightEdgeHint(Lf2rBgLayer? layer)
@@ -846,7 +905,7 @@ public partial class BgEditorView : UserControl
 
         if (layer.Loop is > 0)
         {
-            TxtRightEdgeHint.Text = $"已設循環間距 {layer.Loop}（水平重複平鋪，不會露白）";
+            TxtRightEdgeHint.Text = $"已設 loop {layer.Loop}（水平重複平鋪，不會露白）";
             TxtRightEdgeHint.Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 166));
             BtnSnapRightEdge.Visibility = Visibility.Collapsed;
             return;
@@ -948,7 +1007,6 @@ public partial class BgEditorView : UserControl
         {
             if (ChkIsRect.IsChecked == true)
             {
-                // 只啟用純色填滿，保留原有的 Loop / 動畫 / 透明度數值，取消勾選才能完整復原
                 layer.RectColor565 = TryParseInt(TxtLayerRect.Text, out int r) ? Math.Clamp(r, 0, 65535) : 4706;
                 layer.Height = TryParseInt(TxtLayerHeight.Text, out int h) && h > 0 ? h : 172;
             }
@@ -1309,7 +1367,7 @@ public partial class BgEditorView : UserControl
     {
         bool hasAnimatedLayer = _doc.Layers.Any(l => l.Cc.HasValue && l.Cc.Value > 0);
         if (!hasAnimatedLayer)
-            StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, "目前地圖沒有勾選「動畫圖層」，畫面不會隨幀數變化。");
+            StatusBannerHelper.SetWarning(StatusBanner, TxtStatus, "目前地圖沒有勾選「動畫 (cc / c1 / c2)」，畫面不會隨幀數變化。");
 
         _animStartTick = _animTick;
         _animStopwatch.Restart();
@@ -1364,7 +1422,7 @@ public partial class BgEditorView : UserControl
     private BgRenderOptions CurrentRenderOptions() => new(
         CameraX: _cameraX,
         AnimationTick: _animTick,
-        PanoramaMode: RbPanoramaMode.IsChecked == true,
+        PanoramaMode: _rbPanoramaMode.IsChecked == true,
         ShowShadowSample: false,
         SelectedLayerIndex: LayerGrid.SelectedIndex >= 0 ? LayerGrid.SelectedIndex : null);
 
@@ -1520,7 +1578,7 @@ public partial class BgEditorView : UserControl
         hitLayerIndex = null;
         double tol = 8.0 / Math.Max(0.25, Viewport.Zoom);
 
-        if (ChkShowZBoundary.IsChecked == true && stagePos.X >= 0 && stagePos.X <= _lastStageW)
+        if (_chkShowZBoundary.IsChecked == true && stagePos.X >= 0 && stagePos.X <= _lastStageW)
         {
             double distMin = Math.Abs(stagePos.Y - _doc.ZBoundaryMin);
             double distMax = Math.Abs(stagePos.Y - _doc.ZBoundaryMax);
@@ -1654,7 +1712,7 @@ public partial class BgEditorView : UserControl
         Canvas.SetTop(hudMask, 0);
         _guideOverlay.Children.Add(hudMask);
 
-        if (ChkShowZBoundary.IsChecked == true)
+        if (_chkShowZBoundary.IsChecked == true)
         {
             int zMin = Math.Min(_doc.ZBoundaryMin, _doc.ZBoundaryMax);
             int zMax = Math.Max(_doc.ZBoundaryMin, _doc.ZBoundaryMax);
@@ -1673,7 +1731,7 @@ public partial class BgEditorView : UserControl
             _guideOverlay.Children.Add(zBand);
         }
 
-        if (RbPanoramaMode.IsChecked == true)
+        if (_rbPanoramaMode.IsChecked == true)
         {
             int maxCam = Math.Max(0, _doc.Width - Lf2rBgRenderer.ScreenLogicalWidth);
             int camX = Math.Clamp(_cameraX, 0, maxCam);

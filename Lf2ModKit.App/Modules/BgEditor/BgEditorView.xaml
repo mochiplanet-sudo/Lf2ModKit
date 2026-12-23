@@ -68,8 +68,7 @@
                 CornerRadius="6" Padding="10" Margin="0,0,0,8">
             <StackPanel>
                 <DockPanel Margin="0,0,0,8">
-                    <Button DockPanel.Dock="Left" Content="開啟地圖資料夾..." Click="BtnOpenFolder_Click" Margin="0,0,6,0"
-                            ToolTip="選擇 _res_bg 底下的地圖資料夾（也可直接把資料夾或 .txt 拖進來）"/>
+                    <Button DockPanel.Dock="Left" Content="開啟地圖資料夾..." Click="BtnOpenFolder_Click" Margin="0,0,6,0"/>
                     <Button DockPanel.Dock="Left" Content="新建地圖..." Click="BtnNewMap_Click" Margin="0,0,10,0"/>
 
                     <Button x:Name="BtnOpenLocation" DockPanel.Dock="Right" Content="開位置" Margin="6,0,0,0"
@@ -82,7 +81,7 @@
                             Click="BtnReload_Click"/>
 
                     <TextBox x:Name="TxtBgFilePath" IsReadOnly="True" VerticalContentAlignment="Center"
-                             Padding="6,4" ToolTip="目前編輯的地圖設定檔路徑"/>
+                             Padding="6,4" ToolTip="目前編輯的 bg_x3.txt 路徑"/>
                 </DockPanel>
 
                 <DockPanel>
@@ -91,38 +90,38 @@
 
                     <WrapPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
-                            <TextBlock Text="名稱：" VerticalAlignment="Center" ToolTip="對應參數：name"/>
+                            <TextBlock Text="name:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="地圖名稱"/>
                             <TextBox x:Name="TxtMapName" Width="135" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：name"
+                                     ToolTip="地圖名稱"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="HeaderText_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
-                            <TextBlock Text="地圖寬度：" VerticalAlignment="Center" ToolTip="對應參數：width"/>
+                            <TextBlock Text="width:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="地圖總寬度（預設常見 2400 或 3200）"/>
                             <TextBox x:Name="TxtMapWidth" Width="64" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：width"
+                                     ToolTip="地圖總寬度"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="NumericBox_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
-                            <TextBlock Text="行走範圍：" VerticalAlignment="Center"
-                                       ToolTip="對應參數：zboundary&#x0a;角色在地圖上可上下移動的範圍（也可直接在右側預覽圖上下拖曳綠色界線）"/>
+                            <TextBlock Text="zboundary:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                       ToolTip="角色在地圖上可上下移動的行走範圍（也可直接在上方預覽圖上下拖曳綠色界線）"/>
                             <TextBox x:Name="TxtZMin" Width="50" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：zboundary 上界"
+                                     ToolTip="行走範圍上界（Y 較小處）"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="NumericBox_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
                             <TextBlock Text="~" Margin="4,0" VerticalAlignment="Center"/>
                             <TextBox x:Name="TxtZMax" Width="50" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：zboundary 下界"
+                                     ToolTip="行走範圍下界（Y 較大處）"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="NumericBox_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
@@ -134,39 +133,40 @@
                 <StackPanel x:Name="PanelAdvancedHeader" Visibility="Collapsed" Margin="0,8,0,0">
                     <WrapPanel Margin="0,0,0,4">
                         <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
-                            <TextBlock Text="圖片倍率：" VerticalAlignment="Center"
-                                       ToolTip="對應參數：upscale&#x0a;告訴遊戲圖檔放大了幾倍（LF2R 高清圖填 3，原版 1x 圖填 1）"/>
+                            <TextBlock Text="upscale:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                       ToolTip="圖片縮放倍率（LF2R 高清圖填 3，原版 1x 圖填 1，讓高清圖對齊 1x 地圖座標）"/>
                             <TextBox x:Name="TxtUpscale" Width="38" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：upscale&#x0a;告訴遊戲圖檔放大了幾倍（LF2R 高清圖填 3，原版 1x 圖填 1）"
+                                     ToolTip="圖片縮放倍率（LF2R 高清圖填 3，原版 1x 圖填 1）"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="NumericBox_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
-                            <TextBlock Text="角色陰影檔：" VerticalAlignment="Center"
-                                       ToolTip="對應參數：shadow&#x0a;踩在地圖上的角色腳底陰影圖，與地圖本身畫面無關，通常不需更改"/>
+                            <TextBlock Text="shadow:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                       ToolTip="踩在地圖上的角色腳底陰影圖路徑，與地圖本身畫面無關，通常不需更改"/>
                             <TextBox x:Name="TxtShadowPath" Width="175" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：shadow"
+                                     ToolTip="踩在地圖上的角色腳底陰影圖路徑"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="HeaderText_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                            <TextBlock Text="陰影尺寸：" VerticalAlignment="Center" ToolTip="對應參數：shadowsize"/>
+                            <TextBlock Text="shadowsize:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                       ToolTip="角色腳底陰影顯示尺寸（寬 × 高）"/>
                             <TextBox x:Name="TxtShadowW" Width="42" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：shadowsize 寬"
+                                     ToolTip="角色腳底陰影寬度"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="NumericBox_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
                             <TextBlock Text="×" Margin="4,0" VerticalAlignment="Center"/>
                             <TextBox x:Name="TxtShadowH" Width="42" Padding="5,3"
                                      b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     ToolTip="對應參數：shadowsize 高"
+                                     ToolTip="角色腳底陰影高度"
                                      GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
                                      LostFocus="NumericBox_LostFocus"
                                      TextChanged="HeaderInput_Changed"/>
@@ -179,52 +179,277 @@
             </StackPanel>
         </Border>
 
-        <!-- 中央工作區 -->
+        <!-- 中央工作區：上全寬地圖預覽 + 下左右屬性與圖層列表 -->
         <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="475" MinWidth="410" MaxWidth="660"/>
-                <ColumnDefinition Width="8"/>
-                <ColumnDefinition Width="*" MinWidth="340"/>
-            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" MinHeight="180"/>
+                <RowDefinition Height="8"/>
+                <RowDefinition Height="188" MinHeight="175" MaxHeight="440"/>
+            </Grid.RowDefinitions>
 
-            <!-- 左側：圖層清單 + 選取圖層屬性 -->
-            <Grid Grid.Column="0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="8"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
+            <!-- 上方全寬：單一工具列 Viewport + 鏡頭巡航／動畫時間軸 -->
+            <Border Grid.Row="0" Background="#141414" BorderBrush="#333337" BorderThickness="1" CornerRadius="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
 
-                <!-- 圖層列表 -->
-                <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="1"
+                    <c:ZoomPanViewport x:Name="Viewport"
+                                       Grid.Row="0"
+                                       UseCheckerBackground="False"
+                                       ShowBackgroundToggle="True"
+                                       AllowLeftButtonPan="True"
+                                       EmptyText="把地圖資料夾、bg_x3.txt 或圖片檔直接拖到這裡"
+                                       InteractionHint=""
+                                       StageLeftButtonDown="Viewport_StageLeftButtonDown"
+                                       StageMouseMove="Viewport_StageMouseMove"
+                                       StageLeftButtonUp="Viewport_StageLeftButtonUp"
+                                       StageMouseCaptureLost="Viewport_StageMouseCaptureLost"/>
+
+                    <Border Grid.Row="1" Background="#222226" BorderBrush="#333337" BorderThickness="0,1,0,0" Padding="10,5">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0" Text="鏡頭位置：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Slider x:Name="SldCameraX" Grid.Column="1" Style="{StaticResource DarkSliderStyle}"
+                                    Minimum="0" Maximum="2406" Value="0"
+                                    ValueChanged="SldCameraX_ValueChanged"/>
+                            <TextBox x:Name="TxtCameraX" Grid.Column="2" Width="54" Margin="8,0,0,0" Padding="5,3"
+                                     Text="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                     TextChanged="TxtCameraX_TextChanged"/>
+                            <Button x:Name="BtnCruiseCamera" Grid.Column="3" Content="▶ 巡航" Margin="6,0,0,0"
+                                    ToolTip="自動從最左跑到最右（在兩端停頓半秒後折返），方便一邊調 width 一邊看視差效果"
+                                    Click="BtnCruiseCamera_Click"/>
+
+                            <TextBlock Grid.Column="5" Text="動畫幀：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TxtAnimTick" Grid.Column="6" Width="46" Padding="5,3"
+                                     Text="0" b:TextBoxBehavior.SelectAllOnFocus="True"
+                                     TextChanged="TxtAnimTick_TextChanged"/>
+                            <Button x:Name="BtnPlayAnim" Grid.Column="7" Content="▶ 播放" Margin="6,0,0,0"
+                                    Click="BtnPlayAnim_Click"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <GridSplitter Grid.Row="1"
+                          Height="8"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          ResizeDirection="Rows"
+                          ResizeBehavior="PreviousAndNext"
+                          Background="#2A2A30"
+                          Cursor="SizeNS"
+                          ToolTip="上下拖曳調整地圖預覽與下方編輯區高度"/>
+
+            <!-- 下方左右分欄：左下選取圖層屬性 + 右下圖層順序列表 -->
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="360"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="1.1*" MinWidth="360"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- 左下：選取圖層屬性 -->
+                <Border x:Name="InspectorCard" Grid.Column="0" Background="#222226" BorderBrush="#333337"
+                        BorderThickness="1" CornerRadius="6" Padding="10,8">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock Text="選取圖層屬性" FontWeight="Bold" Margin="0,0,0,5"/>
+
+                            <DockPanel Margin="0,0,0,5">
+                                <TextBlock Text="圖片路徑:" Width="62" VerticalAlignment="Center"
+                                           ToolTip="此圖層對應的圖檔相對路徑（不含副檔名）"/>
+                                <Button DockPanel.Dock="Right" Content="換圖..." Padding="7,2" Margin="6,0,0,0"
+                                        Click="BtnBrowseLayerImage_Click"/>
+                                <TextBox x:Name="TxtLayerImagePath" Padding="5,2"
+                                         b:TextBoxBehavior.SelectAllOnFocus="True"
+                                         ToolTip="此圖層對應的圖檔相對路徑（不含副檔名）"
+                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                         LostFocus="LayerText_LostFocus"
+                                         TextChanged="LayerInput_Changed"/>
+                            </DockPanel>
+
+                            <WrapPanel Margin="0,0,0,3">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,10,3">
+                                    <TextBlock Text="x:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="圖層水平起始座標"/>
+                                    <TextBox x:Name="TxtLayerX" Width="54" Padding="5,2"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="圖層水平起始座標"
+                                             GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                             LostFocus="NumericBox_LostFocus"
+                                             TextChanged="LayerInput_Changed"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,10,3">
+                                    <TextBlock Text="y:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="圖層垂直起始座標（128 為舞台畫面頂端）"/>
+                                    <TextBox x:Name="TxtLayerY" Width="50" Padding="5,2"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="圖層垂直起始座標（128 為舞台畫面頂端）"
+                                             GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                             LostFocus="NumericBox_LostFocus"
+                                             TextChanged="LayerInput_Changed"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,10,3">
+                                    <TextBlock Text="width:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                               ToolTip="視差寬度（794=完全不動；等於地圖寬度時隨鏡頭 1:1 移動；大於地圖寬度時移動更快）"/>
+                                    <TextBox x:Name="TxtLayerWidth" Width="56" Padding="5,2"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="視差寬度（794=完全不動；等於地圖寬度時隨鏡頭 1:1 移動；大於地圖寬度時移動更快）"
+                                             GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                             LostFocus="NumericBox_LostFocus"
+                                             TextChanged="LayerInput_Changed"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                    <TextBlock Text="loop:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                               ToolTip="每隔多少像素水平重複平鋪一次（0 表示不重複）"/>
+                                    <TextBox x:Name="TxtLayerLoop" Width="48" Padding="5,2"
+                                             b:TextBoxBehavior.SelectAllOnFocus="True"
+                                             ToolTip="每隔多少像素水平重複平鋪一次（0 表示不重複）"
+                                             GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                             LostFocus="NumericBox_LostFocus"
+                                             TextChanged="LayerInput_Changed"/>
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <!-- 視差右端覆蓋檢查與一鍵切齊 -->
+                            <DockPanel Margin="0,0,0,4">
+                                <Button x:Name="BtnSnapRightEdge" DockPanel.Dock="Right" Content="切齊右端"
+                                        Padding="7,1" Margin="8,0,0,0" Visibility="Collapsed"
+                                        ToolTip="將 width 自動設為 x + 圖檔邏輯寬度，讓鏡頭拉到最右時剛好貼齊螢幕邊緣不露白"
+                                        Click="BtnSnapRightEdge_Click"/>
+                                <TextBlock x:Name="TxtRightEdgeHint" Text="" FontSize="11.5" Foreground="#9A9AA6"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+
+                            <WrapPanel Margin="0,0,0,3">
+                                <CheckBox x:Name="ChkLayerTransparency" Content="transparency"
+                                          VerticalAlignment="Center" Margin="0,0,14,2"
+                                          ToolTip="沒勾=0（保留黑色）、打勾=1（把純黑底色變透明）。LF2R 自帶透明通道的 PNG 不勾也有效"
+                                          Checked="LayerCheck_Changed" Unchecked="LayerCheck_Changed"/>
+
+                                <CheckBox x:Name="ChkHasAnim" Content="動畫 (cc / c1 / c2)"
+                                          VerticalAlignment="Center" Margin="0,0,14,2"
+                                          ToolTip="勾選後此圖層會依總週期 (cc) 在 c1～c2 影格區間顯示"
+                                          Checked="LayerCheck_Changed" Unchecked="LayerCheck_Changed"/>
+
+                                <CheckBox x:Name="ChkIsRect" Content="rect"
+                                          VerticalAlignment="Center" Margin="0,0,0,2"
+                                          ToolTip="改用 16 位元 RGB565 純色填滿矩形範圍，不顯示圖片"
+                                          Checked="LayerCheck_Changed" Unchecked="LayerCheck_Changed"/>
+                            </WrapPanel>
+
+                            <!-- 固定區域：未勾動畫時顯示文字說明，不收合跳動 -->
+                            <Grid MinHeight="24" Margin="0,2,0,0">
+                                <TextBlock x:Name="TxtNoAnimHint"
+                                           Text="此圖層未啟用動畫（常駐顯示）；勾選上方動畫後可設定 cc / c1 / c2"
+                                           Foreground="#8C8C96" FontSize="11.5"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+
+                                <WrapPanel x:Name="PanelAnim" Visibility="Collapsed" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
+                                        <TextBlock Text="cc:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="動畫總週期影格數"/>
+                                        <TextBox x:Name="TxtLayerCc" Width="44" Padding="4,2"
+                                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="動畫總週期影格數"
+                                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                                 LostFocus="NumericBox_LostFocus"
+                                                 TextChanged="LayerInput_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
+                                        <TextBlock Text="c1:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="循環內開始顯示的影格"/>
+                                        <TextBox x:Name="TxtLayerC1" Width="40" Padding="4,2"
+                                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="循環內開始顯示的影格"
+                                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                                 LostFocus="NumericBox_LostFocus"
+                                                 TextChanged="LayerInput_Changed"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="c2:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="循環內結束顯示的影格"/>
+                                        <TextBox x:Name="TxtLayerC2" Width="40" Padding="4,2"
+                                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="循環內結束顯示的影格"
+                                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                                 LostFocus="NumericBox_LostFocus"
+                                                 TextChanged="LayerInput_Changed"/>
+                                    </StackPanel>
+                                </WrapPanel>
+
+                                <WrapPanel x:Name="PanelRect" Visibility="Collapsed" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,8,0">
+                                        <TextBlock Text="rect:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                   ToolTip="16 位元 RGB565 色碼（可於右側輸入 #RRGGBB 自動換算）"/>
+                                        <TextBox x:Name="TxtLayerRect" Width="54" Padding="4,2" Margin="0,0,6,0"
+                                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="16 位元 RGB565 色碼"
+                                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                                 LostFocus="NumericBox_LostFocus"
+                                                 TextChanged="LayerInput_Changed"/>
+                                        <Border x:Name="RectSwatch" Width="20" Height="20" CornerRadius="3" Margin="0,0,6,0"
+                                                BorderBrush="#55555C" BorderThickness="1" Background="#104D10"/>
+                                        <TextBox x:Name="TxtRectHex" Width="64" Padding="4,2"
+                                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                                 ToolTip="輸入 #RRGGBB 自動換算對應色碼"
+                                                 LostFocus="TxtRectHex_LostFocus"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="height:" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="色塊填滿高度"/>
+                                        <TextBox x:Name="TxtLayerHeight" Width="46" Padding="4,2"
+                                                 b:TextBoxBehavior.SelectAllOnFocus="True"
+                                                 ToolTip="色塊填滿高度"
+                                                 GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
+                                                 LostFocus="NumericBox_LostFocus"
+                                                 TextChanged="LayerInput_Changed"/>
+                                    </StackPanel>
+                                </WrapPanel>
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent" Cursor="SizeWE"/>
+
+                <!-- 右下：圖層順序列表 -->
+                <Border Grid.Column="2" Background="#222226" BorderBrush="#333337" BorderThickness="1"
                         CornerRadius="6" Padding="8">
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                            <DockPanel Margin="0,0,0,4">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Content="👁全顯" Padding="6,2" Margin="0,0,4,0" Click="BtnShowAll_Click"
-                                            ToolTip="全部圖層設為顯示"/>
-                                    <Button Content="🔒全鎖" Padding="6,2" Margin="0,0,4,0" Click="BtnLockAll_Click"
-                                            ToolTip="鎖定全部圖層（左鍵拖曳純平移視窗）"/>
-                                    <Button Content="🔓全解" Padding="6,2" Click="BtnUnlockAll_Click"
-                                            ToolTip="解鎖全部圖層（左鍵可直接點圖拖曳）"/>
-                                </StackPanel>
-                                <TextBlock Text="圖層順序（上＝遠景 → 下＝前景）"
-                                           FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <WrapPanel>
-                                <Button Content="匯入圖片..." Padding="8,3" Margin="0,0,4,2"
-                                        Click="BtnImportImages_Click"
-                                        ToolTip="選擇外部圖檔加入圖層（支援直接拖進視窗，儲存時自動補進地圖資料夾）"/>
-                                <Button Content="+空白層" Padding="7,3" Margin="0,0,4,2" Click="BtnAddLayer_Click"/>
-                                <Button Content="複製" Padding="7,3" Margin="0,0,4,2" Click="BtnDuplicateLayer_Click"/>
-                                <Button Content="往後景" Padding="7,3" Margin="0,0,4,2" Click="BtnMoveUp_Click"
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="📥" Padding="6,2" Margin="0,0,3,0" Click="BtnImportImages_Click"
+                                        ToolTip="匯入圖片加入圖層（支援直接拖進視窗，儲存時自動補進地圖資料夾）"/>
+                                <Button Content="＋" Padding="6,2" Margin="0,0,3,0" Click="BtnAddLayer_Click"
+                                        ToolTip="新增空白圖層"/>
+                                <Button Content="⧉" Padding="6,2" Margin="0,0,3,0" Click="BtnDuplicateLayer_Click"
+                                        ToolTip="複製選取圖層"/>
+                                <Button Content="往後景" Padding="6,2" Margin="0,0,3,0" Click="BtnMoveUp_Click"
                                         ToolTip="往列表上方移動（畫在較後方遠景）"/>
-                                <Button Content="往前景" Padding="7,3" Margin="0,0,4,2" Click="BtnMoveDown_Click"
+                                <Button Content="往前景" Padding="6,2" Margin="0,0,3,0" Click="BtnMoveDown_Click"
                                         ToolTip="往列表下方移動（畫在較前方前景）"/>
-                                <Button Content="刪除" Padding="7,3" Margin="0,0,0,2" Click="BtnDeleteLayer_Click"/>
-                            </WrapPanel>
-                        </StackPanel>
+                                <Button Content="🗑" Padding="6,2" Margin="0,0,8,0" Click="BtnDeleteLayer_Click"
+                                        ToolTip="刪除選取圖層"/>
+
+                                <Button Content="👁" Padding="6,2" Margin="0,0,3,0" Click="BtnShowAll_Click"
+                                        ToolTip="全部圖層設為顯示"/>
+                                <Button Content="🔒" Padding="6,2" Margin="0,0,3,0" Click="BtnLockAll_Click"
+                                        ToolTip="鎖定全部圖層（左鍵拖曳純平移視窗）"/>
+                                <Button Content="🔓" Padding="6,2" Click="BtnUnlockAll_Click"
+                                        ToolTip="解鎖全部圖層（左鍵可直接點圖拖曳）"/>
+                            </StackPanel>
+
+                            <TextBlock Text="圖層（上遠→下前）" FontWeight="Bold" FontSize="12"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
 
                         <DataGrid x:Name="LayerGrid"
                                   AutoGenerateColumns="False"
@@ -261,237 +486,12 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="圖層" Binding="{Binding NameDisplay}" Width="*"/>
-                                <DataGridTextColumn Header="X" Binding="{Binding X}" Width="46"/>
-                                <DataGridTextColumn Header="Y" Binding="{Binding Y}" Width="44"/>
-                                <DataGridTextColumn Header="W" Binding="{Binding Width}" Width="56"/>
-                                <DataGridTextColumn Header="Loop" Binding="{Binding LoopDisplay}" Width="48"/>
-                                <DataGridTextColumn Header="動畫" Binding="{Binding AnimDisplay}" Width="64"/>
+                                <DataGridTextColumn Header="動畫" Binding="{Binding AnimDisplay}" Width="76"/>
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>
                 </Border>
-
-                <!-- 選取圖層屬性 -->
-                <Border x:Name="InspectorCard" Grid.Row="2" Background="#222226" BorderBrush="#333337"
-                        BorderThickness="1" CornerRadius="6" Padding="10">
-                    <StackPanel>
-                        <TextBlock Text="選取圖層屬性" FontWeight="Bold" Margin="0,0,0,6"/>
-
-                        <DockPanel Margin="0,0,0,6">
-                            <TextBlock Text="圖片路徑：" Width="62" VerticalAlignment="Center"/>
-                            <Button DockPanel.Dock="Right" Content="換圖..." Padding="7,2" Margin="6,0,0,0"
-                                    Click="BtnBrowseLayerImage_Click"/>
-                            <TextBox x:Name="TxtLayerImagePath" Padding="5,3"
-                                     b:TextBoxBehavior.SelectAllOnFocus="True"
-                                     GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                     LostFocus="LayerText_LostFocus"
-                                     TextChanged="LayerInput_Changed"/>
-                        </DockPanel>
-
-                        <WrapPanel Margin="0,0,0,4">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
-                                <TextBlock Text="X：" VerticalAlignment="Center" ToolTip="對應參數：x"/>
-                                <TextBox x:Name="TxtLayerX" Width="54" Padding="5,3"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：x"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
-                                <TextBlock Text="Y：" VerticalAlignment="Center" ToolTip="對應參數：y"/>
-                                <TextBox x:Name="TxtLayerY" Width="50" Padding="5,3"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：y"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
-                                <TextBlock Text="視差寬度：" VerticalAlignment="Center"
-                                           ToolTip="對應參數：width&#x0a;794=完全不動；數值等於地圖寬度時隨鏡頭 1:1 移動；大於地圖寬度時移動更快"/>
-                                <TextBox x:Name="TxtLayerWidth" Width="56" Padding="5,3"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：width&#x0a;794=完全不動；數值等於地圖寬度時隨鏡頭 1:1 移動"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                <TextBlock Text="循環間距：" VerticalAlignment="Center"
-                                           ToolTip="對應參數：loop&#x0a;每隔多少像素水平重複一次（0 表示不重複）"/>
-                                <TextBox x:Name="TxtLayerLoop" Width="48" Padding="5,3"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：loop&#x0a;每隔多少像素水平重複一次（0 表示不重複）"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                        </WrapPanel>
-
-                        <!-- 視差右端覆蓋檢查與一鍵切齊 -->
-                        <DockPanel Margin="0,0,0,6">
-                            <Button x:Name="BtnSnapRightEdge" DockPanel.Dock="Right" Content="切齊右端"
-                                    Padding="7,1" Margin="8,0,0,0" Visibility="Collapsed"
-                                    ToolTip="將「視差寬度」自動設為 X + 圖檔邏輯寬度，讓鏡頭拉到最右時剛好貼齊螢幕邊緣不露白"
-                                    Click="BtnSnapRightEdge_Click"/>
-                            <TextBlock x:Name="TxtRightEdgeHint" Text="" FontSize="11.5" Foreground="#9A9AA6"
-                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </DockPanel>
-
-                        <WrapPanel Margin="0,0,0,4">
-                            <CheckBox x:Name="ChkLayerTransparency" Content="純黑變透明"
-                                      VerticalAlignment="Center" Margin="0,0,14,4"
-                                      ToolTip="對應參數：transparency（沒勾=0 保留黑色、打勾=1 把純黑底挖透明）。&#x0a;LF2R 的 PNG 如果本身已經去背，不勾也沒關係"
-                                      Checked="LayerCheck_Changed" Unchecked="LayerCheck_Changed"/>
-
-                            <CheckBox x:Name="ChkHasAnim" Content="動畫圖層"
-                                      VerticalAlignment="Center" Margin="0,0,14,4"
-                                      ToolTip="對應參數：cc / c1 / c2（循環播放指定影格區間）"
-                                      Checked="LayerCheck_Changed" Unchecked="LayerCheck_Changed"/>
-
-                            <CheckBox x:Name="ChkIsRect" Content="純色填滿"
-                                      VerticalAlignment="Center" Margin="0,0,0,4"
-                                      ToolTip="對應參數：rect&#x0a;改用指定顏色填滿矩形範圍，不顯示圖片"
-                                      Checked="LayerCheck_Changed" Unchecked="LayerCheck_Changed"/>
-                        </WrapPanel>
-
-                        <WrapPanel x:Name="PanelAnim" Margin="0,2,0,4" Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
-                                <TextBlock Text="總週期：" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="對應參數：cc"/>
-                                <TextBox x:Name="TxtLayerCc" Width="42" Padding="4,2"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：cc"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
-                                <TextBlock Text="顯示起點：" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="對應參數：c1"/>
-                                <TextBox x:Name="TxtLayerC1" Width="38" Padding="4,2"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：c1"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                                <TextBlock Text="結束：" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="對應參數：c2"/>
-                                <TextBox x:Name="TxtLayerC2" Width="38" Padding="4,2"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：c2"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                        </WrapPanel>
-
-                        <WrapPanel x:Name="PanelRect" Margin="0,2,0,0" Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,8,2">
-                                <TextBlock Text="色碼：" VerticalAlignment="Center" Margin="0,0,4,0"
-                                           ToolTip="對應參數：rect（16 位元 RGB565 色碼）"/>
-                                <TextBox x:Name="TxtLayerRect" Width="54" Padding="4,2" Margin="0,0,6,0"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：rect（16 位元 RGB565 色碼）"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                                <Border x:Name="RectSwatch" Width="20" Height="20" CornerRadius="3" Margin="0,0,6,0"
-                                        BorderBrush="#55555C" BorderThickness="1" Background="#104D10"/>
-                                <TextBox x:Name="TxtRectHex" Width="64" Padding="4,2"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         ToolTip="輸入 #RRGGBB 自動換算對應色碼"
-                                         LostFocus="TxtRectHex_LostFocus"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                                <TextBlock Text="高度：" VerticalAlignment="Center" Margin="0,0,4,0" ToolTip="對應參數：height"/>
-                                <TextBox x:Name="TxtLayerHeight" Width="46" Padding="4,2"
-                                         b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         ToolTip="對應參數：height"
-                                         GotKeyboardFocus="EditableTextBox_GotKeyboardFocus"
-                                         LostFocus="NumericBox_LostFocus"
-                                         TextChanged="LayerInput_Changed"/>
-                            </StackPanel>
-                        </WrapPanel>
-                    </StackPanel>
-                </Border>
             </Grid>
-
-            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent" Cursor="SizeWE"/>
-
-            <!-- 右側：復原重做 + 檢視模式 + ZoomPanViewport + 鏡頭巡航／動畫時間軸 -->
-            <Border Grid.Column="2" Background="#141414" BorderBrush="#333337" BorderThickness="1" CornerRadius="6">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- 頂部工具條：復原/重做 + 視圖選項 -->
-                    <Border Grid.Row="0" Background="#222226" BorderBrush="#333337" BorderThickness="0,0,0,1" Padding="10,6">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="BtnUndo" Content="↶ 復原" Padding="8,3" Margin="0,0,6,0"
-                                        Click="BtnUndo_Click" ToolTip="復原上一步動作 (Ctrl+Z)"/>
-                                <Button x:Name="BtnRedo" Content="↷ 重做" Padding="8,3" Margin="0,0,12,0"
-                                        Click="BtnRedo_Click" ToolTip="重做動作 (Ctrl+Y)"/>
-                            </StackPanel>
-
-                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton x:Name="RbViewportMode" Content="鏡頭視窗" GroupName="BgViewMode"
-                                             IsChecked="True" Margin="0,0,10,0" VerticalAlignment="Center"
-                                             Checked="ViewOption_Changed"/>
-                                <RadioButton x:Name="RbPanoramaMode" Content="全景總覽" GroupName="BgViewMode"
-                                             Margin="0,0,12,0" VerticalAlignment="Center"
-                                             Checked="ViewOption_Changed"/>
-                                <CheckBox x:Name="ChkShowZBoundary" Content="顯示行走範圍（可拖曳）" IsChecked="True"
-                                          VerticalAlignment="Center"
-                                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
-                            </WrapPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <c:ZoomPanViewport x:Name="Viewport"
-                                       Grid.Row="1"
-                                       UseCheckerBackground="False"
-                                       ShowBackgroundToggle="True"
-                                       AllowLeftButtonPan="True"
-                                       EmptyText="把地圖資料夾、bg_x3.txt 或圖片檔直接拖到這裡"
-                                       InteractionHint="滾輪縮放｜左鍵點未鎖圖層直接拖移（鎖定／隱藏層自動穿透）｜綠色界線可直接上下拖曳"
-                                       StageLeftButtonDown="Viewport_StageLeftButtonDown"
-                                       StageMouseMove="Viewport_StageMouseMove"
-                                       StageLeftButtonUp="Viewport_StageLeftButtonUp"
-                                       StageMouseCaptureLost="Viewport_StageMouseCaptureLost"/>
-
-                    <Border Grid.Row="2" Background="#222226" BorderBrush="#333337" BorderThickness="0,1,0,0" Padding="10,6">
-                        <WrapPanel VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Margin="0,2,14,2" VerticalAlignment="Center">
-                                <TextBlock Text="鏡頭位置：" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <Slider x:Name="SldCameraX" Width="115" Style="{StaticResource DarkSliderStyle}"
-                                        Minimum="0" Maximum="2406" Value="0"
-                                        ValueChanged="SldCameraX_ValueChanged"/>
-                                <TextBox x:Name="TxtCameraX" Width="54" Margin="8,0,0,0" Padding="5,3"
-                                         Text="0" b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         TextChanged="TxtCameraX_TextChanged"/>
-                                <Button x:Name="BtnCruiseCamera" Content="▶ 巡航" Margin="6,0,0,0"
-                                        ToolTip="自動從最左跑到最右（在兩端停頓半秒後折返），方便一邊調「視差寬度」一邊看視差效果"
-                                        Click="BtnCruiseCamera_Click"/>
-                            </StackPanel>
-
-                            <StackPanel Orientation="Horizontal" Margin="0,2,0,2" VerticalAlignment="Center">
-                                <TextBlock Text="動畫幀：" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <TextBox x:Name="TxtAnimTick" Width="46" Padding="5,3"
-                                         Text="0" b:TextBoxBehavior.SelectAllOnFocus="True"
-                                         TextChanged="TxtAnimTick_TextChanged"/>
-                                <Button x:Name="BtnPlayAnim" Content="▶ 播放" Margin="6,0,0,0"
-                                        Click="BtnPlayAnim_Click"/>
-                            </StackPanel>
-                        </WrapPanel>
-                    </Border>
-                </Grid>
-            </Border>
         </Grid>
 
         <!-- 底部狀態列 -->
